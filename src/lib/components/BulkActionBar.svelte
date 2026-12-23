@@ -197,8 +197,16 @@
     display: flex;
     align-items: center;
     gap: 9px;
-    min-width: 0;
-    flex: 1;
+    /* `min-width: 0` used to live here so `.left` could shrink below
+     * its content. Every stat inside is `white-space: nowrap`, so the
+     * flex algorithm happily shrank the box anyway and the stats
+     * painted straight over the Pause / Resume buttons (measured: 30px
+     * of overlap at a 1164px viewport). Claiming `max-content` as the
+     * floor makes the bar wrap the action group onto a second line
+     * instead — which is what `.bulk-bar { flex-wrap: wrap }` and the
+     * `.app.has-selection` 104px bottom reserve are already sized for. */
+    min-width: max-content;
+    flex: 1 1 auto;
   }
   .right {
     display: flex;
@@ -206,6 +214,7 @@
     gap: 2px;
     flex-wrap: wrap;
     justify-content: flex-end;
+    flex: 0 0 auto;
   }
   .x {
     width: 24px;
@@ -333,6 +342,8 @@
       transform: none;
       max-width: none;
     }
+    /* A full-width row still cannot fit both groups side by side, so
+     * `.left` keeps its max-content floor and takes the first line. */
     .left { flex-basis: 100%; }
   }
 </style>

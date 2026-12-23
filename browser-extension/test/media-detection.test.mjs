@@ -436,3 +436,123 @@ test("media inside a cross-origin iframe is found through the log", async () => 
   assert.match(res.note, /media file/);
   assert.equal(ctl.ws.latest().payloads()[0].urls[0], "https://player.other-origin.test/stream/8f3a?token=x");
 });
+
+// ─── Duration-aware file selection ──────────────────────────────
+//
+// The reported bug: a page offered a 17-second teaser `.mp4` alongside
+// the 17-minute video the user was actually watching. Both are rank 0 by
+// extension, so the scan order decided it and `files[0]` was the teaser —
+// the row in DM showed "2.7 MB / 100%" and the user got 17 seconds.
+
+test("the longest-duration file wins over scan order", async () => {
+  const teaser = video("/media/promo.mp4");
+  teaser.duration = 17;
+  const real = video("/media/episode.mp4");
+  real.duration = 1020; // 17 min
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [teaser, real],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.equal(res.urls.length, 1, JSON.stringify(res));
+  assert.equal(res.urls[0], "https://site.example.test/media/episode.mp4");
+});
+
+test("scan order is preserved when no element reports a duration", async () => {
+  // The common case for URLs found only in the network log: nothing has
+  // metadataloaded, so every duration is NaN and the collector must not
+  // invent an ordering.
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [
+        video("/media/promo.mp4"),
+        video("/media/episode.mp4"),
+      ],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.equal(res.urls[0], "https://site.example.test/media/promo.mp4");
+});
+
+test("a live stream (duration Infinity) does not outrank a real file", async () => {
+  const live = video("/live/stream.mp4");
+  live.duration = Infinity;
+  const ep = video("/media/episode.mp4");
+  ep.duration = 1020;
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [live, ep],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.equal(res.urls[0], "https://site.example.test/media/episode.mp4");
+});
+
+test("the note states the selected duration", async () => {
+  const teaser = video("/media/promo.mp4");
+  teaser.duration = 17;
+  const real = video("/media/episode.mp4");
+  real.duration = 1020;
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [teaser, real],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.equal(res.urls[0], "https://site.example.test/media/episode.mp4");
+  // 1020 s renders as 17:00 — and because two complete videos are present,
+  // only one is offered (no bogus "merge both" second candidate).
+  assert.match(res.note, /17:00/, res.note);
+  assert.equal(res.urls.length, 1, JSON.stringify(res));
+});
+
+test("a video+audio pair with no duration stays a pair", async () => {
+  // Regression guard for the duration work: sites that keep DASH halves as
+  // explicit .mp4 + .m4a siblings must still be offered as two URLs.
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [
+        video("/media/episode.mp4"),
+        video("/media/episode.m4a"),
+      ],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.deepEqual(plain(res.urls), [
+    "https://site.example.test/media/episode.mp4",
+    "https://site.example.test/media/episode.m4a",
+  ]);
+});
+
+test("a <source> is credited with its parent player's duration", async () => {
+  // `<video><source src=…></video>`: the duration lives on the video, the
+  // URL on the source, so the source's own `duration` is NaN.
+  const player = video("");
+  player.duration = 1020;
+  const source = new FakeElement("source");
+  source.setAttribute("src", "/media/episode.mp4");
+  player.appendChild(source);
+  const teaser = video("/media/promo.mp4");
+  teaser.duration = 17;
+
+  const doc = new FakeDocument({
+    querySelectorAllResults: {
+      "video, audio, source, picture source, track": [teaser, source],
+    },
+  });
+  const { ctl } = bootContent({ doc });
+  const res = await collect(ctl);
+
+  assert.equal(res.urls[0], "https://site.example.test/media/episode.mp4");
+});

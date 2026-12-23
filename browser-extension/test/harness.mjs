@@ -571,12 +571,20 @@ export class FakeElement {
     // Distinct from the `src` attribute: for a `<video>` with a `<source>`
     // list, or one whose relative src was resolved against the document.
     this.currentSrc = null;
+    // Playback length reported by the element (HTMLMediaElement.duration).
+    // `NaN` before metadata loads and `Infinity` for a live stream, which
+    // is why the collector checks `Number.isFinite` rather than truthiness.
+    this.duration = NaN;
+    this.parentElement = null;
   }
   get firstChild() {
     return this.children[0] ?? null;
   }
   appendChild(child) {
     this.children.push(child);
+    // Real DOM nodes know their parent; content.js reads it to credit a
+    // `<source>`'s URL with its parent `<video>`'s duration.
+    if (child && typeof child === "object") child.parentElement = this;
     return child;
   }
   removeChild(child) {

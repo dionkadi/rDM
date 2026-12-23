@@ -463,6 +463,22 @@ function cleanPageTitle(t) {
 }
 
 /**
+ * Render a duration in seconds as `m:ss` / `h:mm:ss`.
+ *
+ * Used only in the grab note, so the user can tell a 17-second teaser from
+ * the 17-minute video on the same page before committing to a download.
+ */
+function formatDuration(seconds) {
+  const total = Math.round(seconds);
+  if (!Number.isFinite(total) || total <= 0) return "0s";
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/**
  * Harvest the source page's metadata for the merged file: title,
  * upload date, uploader. Content scripts run in an isolated world and
  * cannot read page JS globals (`window.__INITIAL_STATE__` is invisible
@@ -544,6 +560,12 @@ function collectMedia(hints) {
   const ordered = [];
   const seen = new Set();
   const hintKind = new Map();
+  // URL → playbackLength known from a media element's own `duration`.
+  // Used only to break ties between otherwise-equal file candidates:
+  // a page can host a promo/teaser player (17 s) *and* the video the
+  // user wants (17 min), both served as plain `.mp4`. Ranking by URL
+  // extension alone puts them at the same rank and the oldest wins.
+  const durations = new Map();
   const sources = {
     player: 0,
     link: 0,
@@ -557,6 +579,25 @@ function collectMedia(hints) {
   let blobPlayers = 0;
   let unusablePlayers = 0;
   let networkSeen = 0;
+
+  /**
+   * Remember that `url` is known to be `seconds` long.
+   *
+   * Only a finite positive `duration` is useful: an element that has not
+   * loaded metadata yet reports `NaN`, and a live stream reports
+   * `Infinity`. Both mean "unknown", not "zero", so they are ignored
+   * rather than recorded as 0 (which would then look like the shortest
+   * asset on the page).
+   */
+  const recordDuration = (url, seconds) => {
+    if (!url) return;
+    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return;
+    // Keep the longest run seen for a URL: when a page reuses one URL for
+    // a clip and later for the full asset, the longer reading is the one
+    // that describes the file actually on the CDN.
+    const prev = durations.get(url);
+    if (prev === undefined || seconds > prev) durations.set(url, seconds);
+  };
 
   const add = (raw, source, kind) => {
     // Resolve first: a relative `src` is a real media URL, not junk.
@@ -620,6 +661,10 @@ function collectMedia(hints) {
     //    resolved and loaded; `.src` resolves a relative attribute;
     //    `getAttribute("src")` is the last resort (and is what an
     //    un-started `<video preload="none">` leaves us with).
+    //
+    //    The element's own metadata goes into `durations` so a page that
+    //    shows both a promo/teaser player and the real one can be told
+    //    apart below — see `pickFileCandidate`.
     doc
       .querySelectorAll("video, audio, source, picture source, track")
       .forEach((el) => {
@@ -632,6 +677,18 @@ function collectMedia(hints) {
         // No URL at all, or only a `blob:` handle: the element proves
         // there IS media here even though we cannot name it.
         if (!resolved || hasBlob) unusablePlayers++;
+        if (!hasBlob && resolved) {
+          // Key by the *absolute* URL: `files[]` holds resolved URLs, so a
+          // relative `src` would otherwise never match its own duration.
+          const absolute = absoluteUrl(resolved);
+          recordDuration(absolute, el.duration);
+          // A `<source>` names one rendition of its parent player, not a
+          // separate asset — credit it to the parent's duration too.
+          const parent = el.parentElement;
+          if (parent && /^(VIDEO|AUDIO)$/.test(String(parent.tagName)) && !el.duration) {
+            recordDuration(absolute, parent.duration);
+          }
+        }
         add(resolved, "player");
       });
 
@@ -862,13 +919,90 @@ function collectMedia(hints) {
     });
   }
 
+  // ── Prefer the asset the user is actually watching ─────────────────
+  //
+  // A page can serve several plain `.mp4`s: a promo/teaser player next to
+  // the real one, a hover-preview clip, a preloaded next episode. They are
+  // all rank 0 by extension, so `files[0]` is simply whichever the scan saw
+  // first and the user gets a 17-second teaser instead of the 17-minute
+  // video. When a media element reports a real playback length we know
+  // which asset is which, so promote the longest one.
+  //
+  // This is deliberately conservative:
+  //   * it only ever *reorders* — nothing is dropped, so a wrong guess
+  //     still leaves the other files one click away in the picker;
+  //   * it does nothing at all when no element reported a duration, which
+  //     is the common case for URLs discovered only from network entries;
+  //   * It runs before the `files[1]` same-directory pairing below, so a
+  //     promoted video still pairs with its audio sibling.
+  let durationPromoted = null;
+  if (files.length > 1) {
+    let bestIndex = -1;
+    let bestSeconds = 0;
+    files.forEach((url, i) => {
+      const seconds = durations.get(url);
+      if (seconds !== undefined && seconds > bestSeconds) {
+        bestSeconds = seconds;
+        bestIndex = i;
+      }
+    });
+    if (bestIndex > 0) {
+      durationPromoted = files[bestIndex];
+      files.splice(bestIndex, 1);
+      files.unshift(durationPromoted);
+    }
+  }
+
+  /**
+   * Playback length of the selected suggestion, when known.
+   * `null` when no chosen URL ever reported a duration.
+   */
+  const chosenDuration = () => {
+    for (const c of candidates) {
+      for (const u of c.urls) {
+        const s = durations.get(u);
+        if (s !== undefined) return s;
+      }
+    }
+    return null;
+  };
+  /** Longest duration any `.mp4`-style file candidate reported, or `null`. */
+  const longestFileSeconds = () => {
+    let best = null;
+    for (const u of files) {
+      const s = durations.get(u);
+      if (s !== undefined && (best === null || s > best)) best = s;
+    }
+    return best;
+  };
+  /** True when both URLs report a known playback length (i.e. both are files). */
+  const bothHaveDuration = (a, b) => durations.has(a) && durations.has(b);
+  /**
+   * True when both URLs are complete audio-capable media files.
+   *
+   * `MEDIA_EXT_RANK[1]` is the audio extension set. Two files that BOTH
+   * report a duration are each independently playable, so pairing them as
+   * "video + audio halves" would merge two videos. A second file that is
+   * audio by extension, or that never reported a duration, is still
+   * treated as a DASH sibling — that is the existing, working case.
+   */
+  const bothCompleteVideos = (a, b) =>
+    bothHaveDuration(a, b) && !MEDIA_EXT_RANK[1].test(b);
+
   if (candidates.length === 0) {
     if (files.length > 0) {
       candidates.push({ kind: "file", urls: [files[0]] });
       // A second file is only worth offering when it very likely
       // belongs to the first — same host, same directory (sites that
       // use explicit extensions for DASH keep both halves together).
-      if (files[1] && sameDirAndHost(files[0], files[1])) {
+      //
+      // It must also look like the *audio half* of a DASH pair, not a
+      // second complete video: when both same-directory files report a
+      // duration they are two whole assets (the teaser/full-video pair at
+      // the top of this function), and merging them would glue two videos
+      // into one file. An audio-typed second file, or one with no duration
+      // metadata at all, keeps the old behaviour.
+      if (files[1] && sameDirAndHost(files[0], files[1]) && !bothCompleteVideos(files[0], files[1])) {
         candidates.push({ kind: "file", urls: [files[1]] });
       }
     } else if (manifests.length > 0) {
@@ -939,6 +1073,19 @@ function collectMedia(hints) {
     const dropped = ordered.length - urls.length;
     if (dropped > 0) {
       parts.push(`${dropped} other media request(s) not offered`);
+    }
+    // State the known playback length of what we picked, and say so when a
+    // longer sibling exists. Without this the row's size/duration is the
+    // only clue, and "2.7 MB" means nothing to someone expecting 17 min.
+    const chosenSeconds = chosenDuration();
+    if (chosenSeconds !== null) {
+      parts.push(`≈${formatDuration(chosenSeconds)}`);
+      if (longestFileSeconds() !== null && longestFileSeconds() > chosenSeconds + 1) {
+        parts.push(
+          `a longer version (≈${formatDuration(longestFileSeconds())}) is also on ` +
+            "this page — grab again if you wanted that one",
+        );
+      }
     }
     if (urls.some((u) => isP2pUrl(u))) {
       parts.push(

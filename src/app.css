@@ -390,6 +390,12 @@ input.cb,
   -webkit-appearance: none;
   width: 14px;
   height: 14px;
+  /* `padding: 0` and `box-sizing` are re-asserted here, not just
+   * implied: the generic text-field rule further down sets
+   * `padding: 8px 11px` at the same specificity, and an overridden
+   * checkbox grows to 24×18 (wider than tall) instead of 14×14. */
+  padding: 0;
+  box-sizing: border-box;
   margin: 0;
   border: 1px solid var(--control-border);
   border-radius: 3px;
@@ -513,7 +519,15 @@ select {
   border-radius: var(--radius-sm);
 }
 
-input,
+/* Text-entry controls only. Checkboxes and radios are excluded on
+ * purpose: they are not text fields, and inheriting this rule's
+ * `width: 100%` + `padding: 8px 11px` made the 14×14 ledger checkbox
+ * render as a 24×18 rounded blob that collided with the file icon.
+ * The generic rule lands *after* the shared `input.cb` block, so at
+ * equal specificity it used to win every property `.cb` did not
+ * re-declare — see the `.cb` reset below, which now also re-asserts
+ * padding so the two blocks stay independent of source order. */
+input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
   background: var(--color-surface-solid);
@@ -532,7 +546,7 @@ input::placeholder,
 textarea::placeholder {
   color: var(--color-faint);
 }
-input:focus,
+input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
   border-color: var(--color-primary);
