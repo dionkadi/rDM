@@ -27,7 +27,7 @@ Tauri 2 shell (`src-tauri`) → UI-agnostic Rust engine (`crates/engine`) → Sv
 - **`browser-extension/manifest.json` is the Firefox 109+ template.** Chromium manifests are derived at package time (`browser-extension/scripts/package.sh` / `dev-unpacked.sh`). Loading the repo folder in Chrome yields **no background context at all** — always ship/load the derived build.
 - **A production binary needs the `custom-protocol` feature.** `tauri`'s build script derives dev mode from it (`let dev = !has_feature("custom-protocol")` → `cargo:dev`, read by `tauri-build::is_dev()`), so a plain `cargo build --release -p dm-tauri` produces a **dev-configured** binary that loads `devUrl` (`localhost:5173`) and never reads `dist/` — it dies on "Could not connect to localhost" without a Vite server. Use `npm run tauri build`, or `cargo build --release -p dm-tauri --features tauri/custom-protocol`.
 - `.taurignore` (root) keeps the Tauri CLI file-walker from EMFILE-panicking on `target/` + `node_modules/`. Keep those patterns.
-- Gitignored scratch: `.pi/`, `coredump/`, `dist/`, `images/`, `target/`. Never commit from them.
+- Gitignored scratch: `.pi/`, `coredump/`, `dist/`, `images/`, `target/`, plus `.Trash-0/`, `.workbuddy/`, `*.log`. Never commit from them.
 - Tauri identifier is **`com.dm.downloadmanager`** (the old `com.dm.app` collided with `.app` on macOS). Do not change without updating the macOS bundle name.
 
 ## Commands (verbatim)
@@ -67,12 +67,12 @@ node scripts/check-css-vars.mjs
 
 `crates/engine` has **zero Tauri deps**. Read `manager.rs::run_download` + `task.rs` together when behaviour is unclear.
 
-- `DownloadManager` (cheap `Arc` clone) owns tasks + `RunContext` (scheduler, global limiter, storage, event sink, proxy, spawner).
 - **`Spawner` injection** — the engine never calls `tokio::spawn` directly. Tauri commands run on non-Tokio workers; always construct the manager with `with_settings_and_spawner()` (see `src-tauri/src/main.rs::setup`). The default constructor only works inside a Tokio runtime.
+- `DownloadManager` (cheap `Arc` clone) owns the tasks; each run shares a `RunContext` (scheduler, global limiter, storage, event sink, global proxy, connection cap). The **spawner lives on the manager, not in `RunContext`**.
 - `DownloadScheduler`: global slot semaphore + per-download connection cap. `CombinedLimiter`: global + per-download token buckets, more-restrictive wins. `0` rate = unlimited.
 - `DownloadControl`: `AtomicBool` pause/cancel + `Notify`; `remove()` sets a `removed` flag (see invariant 2).
 - Status lifecycle: `Queued → Connecting → Downloading → (Paused ⇄ Queued) | Completed | Error | Canceled`; `Scheduled` parks outside the schedule window (15 s ticker in `manager.rs`). `pause()`/`resume()` clear stale `d.error`.
-- Events: `DownloadEvent` → `FrontendEvent` 1:1 on channel **`download-event`** as `{ kind: "added"|"progress"|"statusChanged"|"completed"|"error"|"removed", download }` (`removed` carries only `{ id }`). Frontend merges in `stores/downloads.ts`.
+- Events: `DownloadEvent` → `FrontendEvent` 1:1 on channel **`download-event`** as `{ kind: "added"|"progress"|"statusChanged"|"completed"|"error"|"removed", download }` (`removed` carries only `{ id }`), **plus `kind: "captured"`** (`CapturedUrl`: `source`, `url`, `pair_second?`, `suggested_filename`, `default_save_dir`, `referer?`, `user_agent?`, `meta_title?`, `nonce`) which the native-host TCP listener emits independently of any download. Frontend merges in `stores/downloads.ts`: engine kinds apply directly, `captured` enqueues into `captureQueue` and opens the capture dialog — `add_download` runs only after the user confirms.
 - Persistence (`storage.rs`, rusqlite **bundled**): tables `downloads`, `history`, `categories`, `settings`. The `status` column holds **JSON-serialized** `DownloadStatus` (`"completed"` with quotes) — compare with `status_as_json`, never a bare SQL string. `Storage::delete_download` is the hard-remove path used by `DownloadManager::remove()`.
 - Proxy precedence: per-download `Download.proxy` → global `Settings.effective_proxy_url()` (`None | System | Manual`). `set_global_proxy` is the cheap update path.
 - **HLS** (`hls.rs` + `task::run_hls_download`): a `.m3u8` is a playlist, never the payload. One master hop to the highest-bandwidth variant; segments fetched concurrently but appended in order; per-segment AES-128; optional ffmpeg remux. Refused with a reason: live playlists, SAMPLE-AES/DRM, encrypted fMP4 init, masters with separate audio renditions. Naming at add time: `.m3u8` → `.ts` (`Download::normalize_media()`), fMP4 → `.mp4`, remux retargets the row. Resume is **per segment** via `<save_path>.part.hls.json` (honoured only when URL + first segment + count still match).
@@ -109,11 +109,11 @@ node scripts/check-css-vars.mjs
 - **`cargo build --release` succeeds but the window stays blank / says "Could not connect to localhost"** → the binary was built without the `custom-protocol` feature, so it is dev-configured and loading `devUrl`. Build with `npm run tauri build` (or add `--features tauri/custom-protocol`).
 - **Dropdown menu "follows the wrong row"** → stale `transform` or missed `DropdownMenu` reset; it re-measures on resize/scroll, flips above, clamps horizontally, caret clamps to `[14, menuW-14]`.
 - **Scheduler tests time out** → they deliberately use `tokio::time::timeout(100ms, ...)` to assert blocked acquires. Don't widen without understanding the intent.
-- **Extension "won't connect" (WS close 1006 is undecidable)** → layer it: (1) `node browser-extension/scripts/check-host.mjs` distinguishes `refused` / `no-response` (pre-0.4.2 app: line-JSON listener) / `bad-accept` / `ok`; (2) popup error `Receiving end does not exist` = **no background worker** (repo folder loaded in Chrome — build with `browser-extension/scripts/dev-unpacked.sh`); (3) to test without the GUI use `src-tauri/probe-listener/` (real `ws.rs`, port 9158).
+- **Extension "won't connect" (WS close 1006 is undecidable)** → layer it: (1) `node browser-extension/scripts/check-host.mjs` distinguishes `refused` / `unreachable` / `no-response` (pre-0.4.2 app: line-JSON listener) / `http-error` / `bad-accept` / `ok` (plus `error` for unexpected failures); (2) popup error `Receiving end does not exist` = **no background worker** (repo folder loaded in Chrome — build with `browser-extension/scripts/dev-unpacked.sh`); (3) to test without the GUI use `src-tauri/probe-listener/` (real `ws.rs`, port 9158).
 - **"I pulled the fix but it's still broken"** → MV3 service worker doesn't reload from disk; click **Reload** on the extension card (check "Inspect views" shows the new source).
 - **Firefox media links do nothing** → `nativeMessaging` permission missing (it was dropped for a whole release in 0.4.2): `connectNative is not a function` **and** the click was already `preventDefault()`ed. `node --test test/*.test.mjs` catches this.
 - **A download vanished from `chrome://downloads`** → cancelled a browser download DM never received. See invariant 1; mutation `P0-3` reproduces it.
-- **`scripts/*.sh` do nothing on a symlinked checkout** → `import.meta.url === process.argv[1]` fails when `pwd` is logical. Always `isMainModule()` from `scripts/lib/is-main.mjs`; `test/manifest.test.mjs` runs the tooling through a symlink to keep it that way.
+- **`browser-extension/scripts/*.mjs` do nothing on a symlinked checkout** → `import.meta.url === process.argv[1]` fails when `pwd` is logical. Always `isMainModule()` from `browser-extension/scripts/lib/is-main.mjs` (root `scripts/changelog-section.mjs` inlines the same check); `browser-extension/test/manifest.test.mjs` runs the tooling through a symlink to keep it that way.
 - **Captures must notify** (desktop notification + in-app toast) — skipped only when `document.hasFocus()`, and that focus test lives in the event listener (`stores/downloads.ts`), not the dialog.
 - **`Storage::load_active` must derive both sides of the comparison from the same serializer** — a SQL literal `'completed'` never matches the JSON `"completed"` (historical bug: every finished row came back active and got stuck `Queued`).
 
@@ -123,11 +123,11 @@ node scripts/check-css-vars.mjs
 
 Curation is one logical download, in priority order: `.m4s` pair (range stripped, signing params kept) → direct file → manifest → lone segment. Episode grouping may **reorder/prefer but never empty the set** (`dominantCid()` votes only among held bases; empty intersection falls back to all; unparseable cid bases are kept).
 
-Empty results return `diag` + `note` + machine `reason` (`no_content_script` / `player_without_url` / `filtered_out` / `no_media_observed`) — keep those three distinguishable; never flatten to "no media found".
+Empty results return `diag` + `note` from the content script; `background.js` maps them to a machine `reason` (`no_content_script` / `player_without_url` / `filtered_out` / `no_media_observed`) — keep those reasons distinguishable; never flatten to "no media found".
 
 ## Shell & frontend quick rules
 
-- `main.rs`: `logging::init()` **first** (per-session log under `XDG_DATA_HOME`, `LogGuard.path()` for bug reports), then builder + plugins (`clipboard-manager`, `notification`, `autostart`), then `setup()` (storage → manager → event sink → manage → native-host TCP `127.0.0.1:9157` → schedule loop). Tray failures are logged, not fatal.
+- `main.rs`: `logging::init()` **first** (per-session log under `XDG_DATA_HOME`, `LogGuard.path()` for bug reports), then builder + plugins (`clipboard-manager`, `notification`, `autostart`, `opener`), then `setup()` (storage → manager → event sink → manage → native-host TCP `127.0.0.1:9157` → schedule loop). Tray failures are logged, not fatal.
 - `commands.rs` is the whole frontend-facing command surface; add there + `invoke_handler!` + `lib/api.ts` wrapper + `lib/types.ts` mirror + capabilities if a plugin permission is needed.
 - Frontend stores are **not** persistent — rehydrate from `get_settings()` / `list_downloads()`. `$theme` (`dark|light|system`) persists to `localStorage["dm-theme"]`; `<html data-theme>` is set pre-paint by an inline script in `index.html`.
 - Progress event throttle: engine 150 ms, frontend speed tick 1 Hz — both load-bearing for UI perf.
