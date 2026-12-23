@@ -153,6 +153,109 @@ test("a download that predates the install is dropped even when storage is slow"
   assert.equal(ctl.calls.cancel.length, 0);
 });
 
+test("startup replay: historical downloads are not forwarded", async () => {
+  // Chrome re-fires `downloads.onCreated` at browser startup with
+  // entries from the download history (history sync / shelf
+  // restore). They carry their ORIGINAL startTime, so every one
+  // of them is far outside the freshness window — none may reach
+  // DM, whatever its state.
+  const { clock, ctl } = boot();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+
+  // All three started AFTER the extension was installed (the
+  // install-time filter alone cannot catch them) but long
+  // enough ago that they cannot be live transfers.
+  ctl.fireCreated({
+    id: 51,
+    url: ZIP,
+    startTime: iso(START - 80_000),
+    state: "complete",
+  });
+  ctl.fireCreated({
+    id: 52,
+    url: ZIP,
+    startTime: iso(START - 75_000),
+    state: "interrupted",
+  });
+  ctl.fireCreated({
+    id: 53,
+    url: ZIP,
+    startTime: iso(START - 61_000),
+    state: "in_progress",
+  });
+  await settle(clock);
+
+  assert.equal(ctl.ws.latest().payloads().length, 0, "nothing is forwarded");
+  assert.equal(ctl.calls.cancel.length, 0, "and nothing is taken over");
+  assert.ok(
+    ctl.logs.info.some((line) =>
+      line.includes("ignoring a download that is not live"),
+    ),
+    "and the drop is logged so a flood's origin is diagnosable",
+  );
+
+  // The window is not over-broad: a genuinely live download that
+  // started 30 s ago still goes through.
+  ctl.fireCreated({
+    id: 58,
+    url: ZIP,
+    startTime: iso(START - 30_000),
+    state: "in_progress",
+  });
+  await settle(clock);
+  assert.equal(ctl.ws.latest().payloads().length, 1);
+});
+
+test("a replayed finished download is dropped even inside the freshness window", async () => {
+  // Guards the case where a replay carries a startTime refreshed
+  // to "now": a `complete` entry older than the grace period is
+  // history, not a live transfer.
+  const { clock, ctl } = boot();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+
+  ctl.fireCreated({
+    id: 54,
+    url: ZIP,
+    startTime: iso(START - 30_000),
+    state: "complete",
+  });
+  await settle(clock);
+  assert.equal(ctl.ws.latest().payloads().length, 0);
+
+  // One that finished within the grace window is real and must
+  // still be forwarded (see P1-5).
+  ctl.fireCreated({
+    id: 55,
+    url: ZIP,
+    startTime: iso(START - 5_000),
+    state: "complete",
+  });
+  await settle(clock);
+  assert.equal(ctl.ws.latest().payloads().length, 1);
+});
+
+test("non-http downloads are never forwarded", async () => {
+  const { clock, ctl } = boot();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+
+  ctl.fireCreated({
+    id: 56,
+    url: "chrome-extension://abcnd/file.zip",
+    startTime: iso(START),
+  });
+  ctl.fireCreated({ id: 57, url: "data:text/plain,hello", startTime: iso(START) });
+  await settle(clock);
+
+  assert.equal(ctl.ws.latest().payloads().length, 0);
+  assert.equal(ctl.calls.cancel.length, 0);
+});
+
 test("P0-2: an undeliverable click is handed back to the browser instead of vanishing", async () => {
   const { clock, ctl } = boot();
   await settle(clock);

@@ -252,6 +252,30 @@ const MUTATIONS = [
     test: "test/content.test.mjs",
     pattern: "grab: one grab, one download",
   },
+  {
+    name: "replay  let stale history through again",
+    file: "background.js",
+    find: "  if (age > FRESH_WINDOW_MS) return false;\n",
+    replace: "  if (false) return false;\n",
+    test: "test/background.test.mjs",
+    pattern: "startup replay: historical downloads are not forwarded",
+  },
+  {
+    name: "replay  drop the finished-grace check",
+    file: "background.js",
+    find: '  if (item.state && item.state !== "in_progress" && age > FINISHED_GRACE_MS) {',
+    replace: "  if (false) {",
+    test: "test/background.test.mjs",
+    pattern: "a replayed finished download is dropped even inside the freshness window",
+  },
+  {
+    name: "replay  forward non-http schemes again",
+    file: "background.js",
+    find: "  if (!isHttpUrl(item.url)) return false;\n",
+    replace: "  if (false) return false;\n",
+    test: "test/background.test.mjs",
+    pattern: "non-http downloads are never forwarded",
+  },
 ];
 
 const results = [];
@@ -273,7 +297,13 @@ for (const m of MUTATIONS) {
   try {
     const out = execFileSync(
       "node",
-      ["--test", "--test-name-pattern", m.pattern, m.test],
+      [
+        "--test",
+        "--test-reporter=tap",
+        "--test-name-pattern",
+        m.pattern,
+        m.test,
+      ],
       { cwd: EXT_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     note = out.includes("not ok") ? "reported a failure but exited 0" : "the test passed";
@@ -301,7 +331,9 @@ for (const m of MUTATIONS) {
 console.log("");
 for (const r of results) {
   const ok = r.outcome === "CAUGHT";
-  console.log(`${ok ? "  caught " : "  MISSED "} ${r.name}${ok ? "" : " — " + r.outcome}`);
+  console.log(
+    `${ok ? "  caught " : "  MISSED "} ${r.name}${ok ? "" : ` — ${r.outcome}`}`,
+  );
 }
 const missed = results.filter((r) => r.outcome !== "CAUGHT").length;
 console.log(

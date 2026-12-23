@@ -16,7 +16,20 @@ remains the detailed source of truth.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed — Chrome startup replays the download history into DM
+
+- **Starting DM, then launching Chrome, flooded DM with downloads
+  the user never clicked.** Chrome re-fires
+  `chrome.downloads.onCreated` at browser startup with entries from
+  the download history (history sync / download-shelf restore),
+  and each one was forwarded to DM and popped a capture dialog.
+  The install-time filter could not catch this because the
+  replayed entries started *after* the extension was installed.
+  The background worker now also drops non-http(s) URLs, entries
+  older than 60 s (a replay carries its original `startTime`),
+  and finished entries older than a 15 s grace period, and logs
+  every drop so the origin of a flood is visible in the
+  service-worker console.
 
 ## [0.8.0] - 2026-11-16
 

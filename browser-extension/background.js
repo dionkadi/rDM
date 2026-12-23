@@ -750,29 +750,62 @@ function eraseEntry(id) {
   }
 }
 
+// How old a download may be and still be forwarded. Chrome re-fires
+// `downloads.onCreated` at browser startup with entries from the
+// download history (history sync / download-shelf restore); those
+// carry their ORIGINAL `startTime`, so anything older than this
+// window is a replay, not a live transfer. 60 s is far beyond any
+// real event-delivery delay, even for a cold service worker.
+const FRESH_WINDOW_MS = 60_000;
+
+// A finished download may legitimately reach the handler already
+// `complete` (cold service worker + tiny file) — but only within a
+// short grace of its start. Anything finished older than this is
+// history being replayed, even if its timestamp was refreshed.
+const FINISHED_GRACE_MS = 15_000;
+
+function isHttpUrl(url) {
+  return (
+    typeof url === "string" &&
+    (url.startsWith("http://") || url.startsWith("https://"))
+  );
+}
+
 // Decide whether a `DownloadItem` should be forwarded to DM. Drops:
+//   - non-http(s) URLs (defensive; matches the content-script curation);
 //   - items whose `startTime` is missing or unparseable (defensive);
 //   - items that started before the extension was installed
 //     (the documented re-fire on install that would otherwise flood
 //     DM with the user's entire download history);
+//   - items too old to be live (the startup history replay);
+//   - finished items older than the grace period (history that
+//     arrived with a refreshed timestamp);
 //   - everything, while the install time is still unknown.
 function shouldForwardDownload(item) {
   if (!item || !item.url) return false;
   if (state.installTimeMs === 0) return false;
+  if (!isHttpUrl(item.url)) return false;
   const t = startTimeToMs(item.startTime);
   if (t === 0) {
     // No timestamp → can't tell if it's historical. Be conservative
     // and drop it. The user can re-download manually if needed.
     return false;
   }
-  return t >= state.installTimeMs;
+  if (t < state.installTimeMs) return false;
+  const age = Date.now() - t;
+  if (age > FRESH_WINDOW_MS) return false;
+  if (item.state && item.state !== "in_progress" && age > FINISHED_GRACE_MS) {
+    return false;
+  }
+  return true;
 }
 
 /**
  * Forward a real browser download ("Save link as", Ctrl-click,
- * another extension's download, …) to DM — but only those that
- * started **after** the extension was installed, and only when DM
- * actually accepts the URL.
+ * another extension's download, …) to DM — but only live ones:
+ * started **after** the extension was installed, an http(s) URL,
+ * and recent enough not to be Chrome's startup replay of the
+ * download history. Only then does DM need to accept the URL.
  */
 async function handleCreatedDownload(item) {
   if (!item || !item.url) return;
@@ -783,7 +816,20 @@ async function handleCreatedDownload(item) {
   // A service worker is often woken *by* this event, so the boot
   // sequence may not have read storage yet. Resolve before judging.
   if (state.installTimeMs === 0) await loadInstallTime();
-  if (!shouldForwardDownload(item)) return;
+  if (!shouldForwardDownload(item)) {
+    // The startup replay is the one drop the user cannot see coming:
+    // log what we ignored so a flood's origin is diagnosable from the
+    // service-worker console.
+    console.info(
+      "DM Grabber: ignoring a download that is not live (historical replay, non-http scheme, or pre-install):",
+      item.url,
+      "state:",
+      item.state || "?",
+      "started:",
+      item.startTime || "?",
+    );
+    return;
+  }
   // Forward first, cancel second — and only cancel if the forward
   // actually succeeded. The two used to be independent, which meant
   // a dead host still destroyed the download the user had started.
