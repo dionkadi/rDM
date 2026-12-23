@@ -23,6 +23,10 @@
 // without opening the browser console.
 const status = document.getElementById("status");
 const errDetail = document.getElementById("err-detail");
+const picker = document.getElementById("picker");
+const pickerList = document.getElementById("picker-list");
+const pickerSend = document.getElementById("picker-send");
+const pickerCancel = document.getElementById("picker-cancel");
 const hostDot = document.getElementById("host-dot");
 const hostLabel = document.getElementById("host-label");
 const hostState = document.getElementById("host-state");
@@ -114,8 +118,14 @@ function failureKind(state) {
   return "host";
 }
 
-function headline(connected, kind) {
+function headline(connected, kind, reconnecting) {
   if (connected) return "✓ DM host connected";
+  // A drop that followed a successful connection is a
+  // transient (the MV3 service worker is routinely killed
+  // while idle); the extension is already retrying, so the
+  // scary "host not running" headline — which also fired
+  // right after a *successful* grab — is a lie here.
+  if (reconnecting) return "↻ DM host reconnecting…";
   if (kind === "background") return "✗ Extension background isn't running.";
   if (kind === "blocked") return "✗ The browser blocked the connection to DM.";
   return "✗ DM host not running.";
@@ -306,6 +316,7 @@ function setStatus(state, pendingNote) {
   }
 
   const connected = !!state.connected;
+  const reconnecting = !connected && !!state.reconnecting;
   const kind = connected ? null : failureKind(state);
   status.className = pendingNote ? pendingNote.cls : connected ? "ok" : "err";
 
@@ -315,7 +326,7 @@ function setStatus(state, pendingNote) {
   const parts = [
     connected
       ? `✓ DM host connected — ${transportLabel(state.transportKind)}.`
-      : headline(false, kind),
+      : headline(false, kind, reconnecting),
   ];
   if (connected) {
     const sent = state.lastSentCount || 0;
@@ -349,7 +360,11 @@ function setStatus(state, pendingNote) {
 
   // Not connected: show the actual `chrome.runtime.lastError.message`
   // so the user can diagnose without opening the browser console.
-  const detail = (state.lastError || "").toString();
+  // While reconnecting the drop is already explained by the
+  // headline — repeating the raw 1006 close code and the "host
+  // not running" diagnosis would only send the user to the
+  // wrong place (this is exactly what the grab flow hit).
+  const detail = reconnecting ? "" : (state.lastError || "").toString();
   if (detail) {
     renderMarkup(errDetail, [
       { tag: "b", text: "Browser said: " },
@@ -533,6 +548,147 @@ setInterval(refresh, 1500);
 
 // ─── Actions ────────────────────────────────────────────────────
 
+// ─── Asset picker ─────────────────────────────────────────
+//
+// A page can hold several distinct media assets — an ad that
+// plays before the content, a teaser next to the full video,
+// the same stream in several resolutions. The curation layer
+// picks one best guess, but which one the user wants is a
+// decision only they can make, so the popup lists every asset
+// the scan saw and sends nothing until one is chosen.
+let pickerState = null; // { tabId, choices }
+
+const KIND_LABEL = {
+  pair: "Video + audio (paired)",
+  file: "File",
+  manifest: "Playlist",
+  segment: "Single segment",
+};
+
+function fmtChoiceSeconds(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0)
+    return null;
+  const m = Math.floor(seconds / 60);
+  const s = Math.round(seconds % 60);
+  return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
+
+function choiceLabel(choice) {
+  const bits = [KIND_LABEL[choice.kind] || choice.kind];
+  const dur = fmtChoiceSeconds(choice.duration);
+  if (dur) bits.push(dur);
+  if (choice.host) bits.push(choice.host);
+  if (choice.urls.length > 1)
+    bits.push(`${choice.urls.length} URL(s)`);
+  return bits.join(" · ");
+}
+
+function choiceSubtext(choice) {
+  // The first URL's path, trimmed to what identifies it —
+  // resolution/codec usually live in the filename.
+  try {
+    const u = new URL(choice.urls[0]);
+    const tail = u.pathname.split("/").pop() || u.hostname;
+    return tail.length > 48 ? `${tail.slice(0, 45)}…` : tail;
+  } catch {
+    return choice.urls[0];
+  }
+}
+
+function openPicker(tabId, choices) {
+  if (!picker || !pickerList) return;
+  pickerState = { tabId, choices };
+  clearChildren(pickerList);
+  choices.forEach((choice, i) => {
+    const item = document.createElement("label");
+    item.className = "picker-item";
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "dm-asset";
+    radio.value = String(i);
+    if (i === 0) radio.checked = true;
+    const stack = document.createElement("span");
+    stack.className = "picker-text";
+    const head = document.createElement("span");
+    head.className = "picker-name";
+    appendText(head, choiceLabel(choice));
+    const sub = document.createElement("span");
+    sub.className = "picker-sub";
+    appendText(sub, choiceSubtext(choice));
+    stack.appendChild(head);
+    stack.appendChild(sub);
+    item.appendChild(radio);
+    item.appendChild(stack);
+    pickerList.appendChild(item);
+  });
+  picker.hidden = false;
+  if (grabBtn) grabBtn.hidden = true;
+  if (pickerSend) {
+    pickerSend.disabled = false;
+    pickerSend.focus();
+  }
+}
+
+function closePicker() {
+  pickerState = null;
+  if (picker) picker.hidden = true;
+  if (grabBtn) grabBtn.hidden = false;
+}
+
+if (pickerSend) {
+  pickerSend.addEventListener("click", async () => {
+    if (!pickerState) return;
+    const idx = pickerList.querySelector(
+      'input[name="dm-asset"]:checked',
+    );
+    const choice = pickerState.choices[idx ? Number(idx.value) : -1];
+    if (!choice) return;
+    pickerSend.disabled = true;
+    pickerSend.textContent = "Sending…";
+    try {
+      // `choices` rides along so the background can re-validate
+      // the pick against the page's own scan — a URL that was
+      // never reported is not one we will send.
+      const res = await sendMessage({
+        type: "grab-choice",
+        tabId: pickerState.tabId,
+        urls: choice.urls,
+        pair: choice.kind === "pair",
+        choices: pickerState.choices,
+      });
+      if (res && res.ok && res.delivered) {
+        setNote(
+          "ok",
+          `Sent ${res.urls} media URL(s) to DM.` +
+            (choice.kind === "pair"
+              ? " Video and audio halves — DM merges them."
+              : ""),
+        );
+        closePicker();
+      } else {
+        setNote(
+          "err",
+          `Nothing was sent — ${(res && res.error) || "DM is unreachable"}.`,
+        );
+      }
+      await refresh();
+      render();
+    } catch (e) {
+      setNote("err", "Send failed: " + ((e && e.message) || e));
+      render();
+    } finally {
+      if (pickerSend) {
+        pickerSend.disabled = false;
+        pickerSend.textContent = "Send selected to DM";
+      }
+    }
+  });
+}
+
+if (pickerCancel) {
+  pickerCancel.addEventListener("click", closePicker);
+}
+
 if (grabBtn) {
   grabBtn.addEventListener("click", async () => {
     grabBtn.disabled = true;
@@ -554,6 +710,13 @@ if (grabBtn) {
           "err",
           `Grab failed: ${(res && res.error) || "no response from the background"}.`,
         );
+      } else if (res.reason === "picker" && res.choices && res.choices.length > 1) {
+        // The page holds several distinct media assets (an ad
+        // that plays before the content, a teaser, the same
+        // stream in several resolutions). Nothing was sent —
+        // show the list and let the user decide which one goes
+        // to DM, IDM-style.
+        openPicker(tab.id, res.choices);
       } else if (!res.urls) {
         // The background always answers with a note now: "no player at
         // all", "a player whose source is a blob:" and "found N

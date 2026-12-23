@@ -16,6 +16,31 @@ remains the detailed source of truth.
 
 ## [Unreleased]
 
+### Changed — "Grab page media" offers a choice when a page holds several assets
+
+- **A page with an ad video in front of the actual content used to grab the ad.**
+  The curated guess is still automatic when it is the only asset, but when the
+  scan finds several media assets the popup now lists every one of them —
+  video+audio pairs, standalone files, playlists, lone segments, with kind,
+  duration and host where known — and nothing leaves the browser until the user
+  picks. The pick is re-validated in the service worker against the page's own
+  scan: a URL the page never reported is refused (`bad_picker`), and a pick that
+  arrives after the tab navigated is refused as stale (`stale_picker`). Pairing
+  follows the pick, not the page's guess — a lone file is never sent as half of
+  a pair.
+
+### Fixed — a dropped extension socket no longer reports the host as dead
+
+- **After a grab, a dropped socket made the popup say "DM host not running"
+  even though DM was reconnecting.** The service worker now tracks whether a
+  socket was ever live this session: a drop *after* a live connection sets a
+  `reconnecting` flag (popup shows "↻ DM host reconnecting…" and clears the
+  failure detail), while a socket that never connected still reports the real
+  failure. On the app side, the WebSocket reader now reassembles fragmented
+  text frames (RFC 6455 continuation frames, interleaved ping/pong tolerated)
+  instead of dropping the message — a long asset list used to be rejected
+  wholesale, which looked exactly like DM being down.
+
 ### Fixed — Chrome startup replays the download history into DM
 
 - **Starting DM, then launching Chrome, flooded DM with downloads

@@ -556,3 +556,165 @@ test("a <source> is credited with its parent player's duration", async () => {
 
   assert.equal(res.urls[0], "https://site.example.test/media/episode.mp4");
 });
+
+// ─── Asset picker ───────────────────────────────────────────
+
+const AD_PAIR = [
+  "https://cdn.example.test/ad/1-1-30080.m4s",
+  "https://cdn.example.test/ad/1-1-30216.m4s",
+];
+const EPISODE = "https://cdn.example.test/vid/9-1-30080.m4s";
+
+/** A page holding an ad pair and the episode itself. */
+function multiAssetCollect(ctl) {
+  answerCollect(ctl, {
+    urls: AD_PAIR,
+    pair: true,
+    pageUrl: PAGE,
+    note: "2 URL(s) selected",
+    choices: [
+      {
+        urls: AD_PAIR,
+        kind: "pair",
+        duration: 15,
+        host: "cdn.example.test",
+      },
+      {
+        urls: [EPISODE],
+        kind: "file",
+        duration: 300,
+        host: "cdn.example.test",
+      },
+    ],
+  });
+}
+
+test("several assets ask the user instead of sending anything", async () => {
+  const { clock, ctl } = bootBackgroundOnly();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  multiAssetCollect(ctl);
+
+  const res = await grab(clock, ctl);
+  assert.equal(res.ok, true);
+  assert.equal(res.reason, "picker", "the curation guess is not the user's decision");
+  assert.equal(res.delivered, false);
+  assert.equal(res.choices.length, 2);
+  assert.equal(
+    ctl.ws.latest().payloads().length,
+    0,
+    "no capture may leave the browser before the user picks",
+  );
+});
+
+test("the user's pick is sent with the page's own context", async () => {
+  const { clock, ctl } = bootBackgroundOnly();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  multiAssetCollect(ctl);
+  const first = await grab(clock, ctl);
+  assert.equal(first.reason, "picker");
+
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage(
+      {
+        type: "grab-choice",
+        tabId: 1,
+        urls: [EPISODE],
+        pair: false,
+        choices: first.choices,
+      },
+      resolve,
+    ),
+  );
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal(res.delivered, true);
+  const payload = ctl.ws.latest().payloads().at(-1);
+  assert.deepEqual(payload.urls, [EPISODE]);
+  assert.equal(payload.pair, false, "a lone file must not be paired");
+  assert.equal(payload.url, PAGE, "the page context comes from the grab, not the popup");
+});
+
+test("a paired pick keeps the pair flag", async () => {
+  const { clock, ctl } = bootBackgroundOnly();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  multiAssetCollect(ctl);
+  const first = await grab(clock, ctl);
+
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage(
+      {
+        type: "grab-choice",
+        tabId: 1,
+        urls: AD_PAIR,
+        pair: true,
+        choices: first.choices,
+      },
+      resolve,
+    ),
+  );
+  assert.equal(res.delivered, true);
+  assert.equal(ctl.ws.latest().payloads().at(-1).pair, true);
+});
+
+test("a pick the page never reported is refused", async () => {
+  const { clock, ctl } = bootBackgroundOnly();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  multiAssetCollect(ctl);
+  const first = await grab(clock, ctl);
+
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage(
+      {
+        type: "grab-choice",
+        tabId: 1,
+        urls: ["https://evil.example.test/never-scanned.m4s"],
+        pair: false,
+        choices: first.choices,
+      },
+      resolve,
+    ),
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "bad_picker");
+  assert.equal(
+    ctl.ws.latest().payloads().length,
+    0,
+    "a URL outside the page's own scan is never sent",
+  );
+});
+
+test("a picker reply after the tab navigated is refused", async () => {
+  const { clock, ctl } = bootBackgroundOnly();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  multiAssetCollect(ctl);
+  const first = await grab(clock, ctl);
+
+  // Navigation drops the cached grab context.
+  ctl.fireTabUpdated(1, { url: "https://site.example.test/other" });
+  await settle(clock);
+
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage(
+      {
+        type: "grab-choice",
+        tabId: 1,
+        urls: [EPISODE],
+        pair: false,
+        choices: first.choices,
+      },
+      resolve,
+    ),
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "stale_picker");
+  assert.equal(ctl.ws.latest().payloads().length, 0);
+});

@@ -75,6 +75,15 @@ const state = {
   lastError: null,
   lastSentAt: 0,
   lastSentCount: 0,
+  /// True while the transport is retrying after a drop that
+  /// followed a successful connection. "Disconnected" alone
+  /// is ambiguous: the host may never have been reachable,
+  /// or it may have dropped us and we're reconnecting. The
+  /// popup needs the difference — right after a successful
+  /// grab the SW can be killed at any moment, and a stale
+  /// "DM host not running" over a successful send sends the
+  /// user to the wrong place.
+  reconnecting: false,
   // `transportKind` is `"websocket"` or `"native"`. The popup
   // surfaces this so the user can see which path is in use
   // (and the install docs can link to the right section).
@@ -107,12 +116,23 @@ function setBadge(badge) {
 function publicState() {
   return {
     connected: state.connected,
+    reconnecting: state.reconnecting,
     lastError: state.lastError,
     lastSentAt: state.lastSentAt,
     lastSentCount: state.lastSentCount,
     transportKind: state.transportKind,
     settings: { ...state.settings },
   };
+}
+
+/// Mark the transport as retrying after a drop that followed a
+/// successful connection. Only the WebSocket transport can
+/// enter this state; the native-messaging transport reconnects
+/// per send, so a failure there is a real failure.
+function setReconnecting(flag) {
+  if (state.reconnecting === flag) return;
+  state.reconnecting = flag;
+  broadcastState();
 }
 
 /// Push the current state to every tab's content script. Content
@@ -176,6 +196,9 @@ function makeWebSocketTransport() {
   let backoffIdx = 0;
   let closing = false;
   let onConnected = null; // hook for `forceReconnect` / `probeHost`
+  /// True once this SW session has seen a successful open;
+  /// distinguishes a drop (reconnecting) from never-connected.
+  let live = false;
 
   function enqueue(payload) {
     const now = Date.now();
@@ -203,6 +226,7 @@ function makeWebSocketTransport() {
     try {
       socket = new WebSocket(WS_URL);
     } catch (e) {
+      setReconnecting(false);
       setState(false, "WebSocket ctor failed: " + (e && e.message ? e.message : e));
       scheduleReconnect();
       return;
@@ -211,6 +235,8 @@ function makeWebSocketTransport() {
     socket.addEventListener("open", () => {
       if (ws !== socket) return; // a superseded attempt
       backoffIdx = 0;
+      live = true;
+      setReconnecting(false);
       setState(true, null);
       // Drain anything queued while we were disconnected, skipping
       // entries that have gone stale in the meantime.
@@ -247,6 +273,12 @@ function makeWebSocketTransport() {
     socket.addEventListener("close", (ev) => {
       if (ws !== socket) return; // a superseded attempt: `ws` is the live one
       ws = null;
+      // A drop after a successful connection is a transient
+      // (the MV3 service worker is routinely terminated while
+      // idle); it is not evidence the host is down.
+      const dropped = live;
+      live = false;
+      if (dropped && !closing) setReconnecting(true);
       setState(false, `disconnected (code ${ev.code})`);
       if (!closing) scheduleReconnect();
     });
@@ -288,6 +320,7 @@ function makeWebSocketTransport() {
     },
     disconnect() {
       closing = true;
+      setReconnecting(false);
       if (ws) {
         try {
           ws.close();
@@ -1090,6 +1123,7 @@ try {
   if (chrome.tabs.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
       mediaLogByTab.delete(tabId);
+      lastGrab.delete(tabId);
       scheduleMediaFlush();
     });
   }
@@ -1098,6 +1132,7 @@ try {
       // A navigation invalidates every URL we recorded for the tab.
       if (changeInfo && (changeInfo.url || changeInfo.status === "loading")) {
         mediaLogByTab.delete(tabId);
+        lastGrab.delete(tabId);
         scheduleMediaFlush();
       }
     });
@@ -1153,6 +1188,36 @@ async function handleGrab(tabId, sendResponse) {
       const err = chrome.runtime.lastError;
       if (err) {
         noContentScript();
+        return;
+      }
+      // Cache the grab context so the picker's "send this one"
+      // reply (`grab-choice`) can be turned into a capture
+      // without trusting the popup to supply page metadata.
+      lastGrab.set(tabId, {
+        pageUrl: (res && res.pageUrl) || "",
+        referer: (res && res.referer) || "",
+        userAgent: (res && res.userAgent) || "",
+        meta: (res && res.meta) || null,
+        pair: Boolean(res && res.pair),
+      });
+      // `choices` is every distinct media asset the page holds
+      // — an ad that plays before the content, a teaser next to
+      // the full video, the same stream at several resolutions.
+      // More than one means the curation guess may not be what
+      // the user wants, so NOTHING is sent yet: the popup shows
+      // the list and the user decides which to send (IDM-style).
+      const choices = (res && res.choices) || [];
+      if (choices.length > 1) {
+        sendResponse({
+          ok: true,
+          urls: 0,
+          delivered: false,
+          reason: "picker",
+          note: res?.note || null,
+          diag: (res && res.diag) || null,
+          choices,
+          observed: hints.length,
+        });
         return;
       }
       const urls = (res && res.urls) || [];
@@ -1211,6 +1276,74 @@ async function handleGrab(tabId, sendResponse) {
   }
 }
 
+/// Grab context cached by tab — the picker's reply reuses it
+/// instead of trusting popup-supplied page metadata.
+const lastGrab = new Map();
+
+/// Send a user-picked asset list to DM. The popup asks for this
+/// after `handleGrab` answered with `reason: "picker"`; the
+/// URLs come from the content script's own scan, and the page
+/// context is the one captured at grab time.
+function handleGrabChoice(tabId, msg, sendResponse) {
+  if (tabId == null) {
+    sendResponse({
+      ok: false,
+      reason: "no_active_tab",
+      error: "no active tab",
+      delivered: false,
+    });
+    return;
+  }
+  const ctx = lastGrab.get(tabId);
+  if (!ctx) {
+    sendResponse({
+      ok: false,
+      reason: "stale_picker",
+      error: "the picker is out of date — grab the page again",
+      delivered: false,
+    });
+    return;
+  }
+  // Re-validate the pick against the page's own asset list: a
+  // URL the content script never reported is not ours to send.
+  const allowed = new Set(
+    ((msg && msg.choices) || []).flatMap((c) => c.urls || []),
+  );
+  const urls = (msg && msg.urls) || [];
+  const unknown = urls.filter((u) => !allowed.has(u));
+  if (!urls.length || unknown.length) {
+    sendResponse({
+      ok: false,
+      reason: "bad_picker",
+      error: unknown.length
+        ? "the picked URL was not part of this page's scan"
+        : "nothing was picked",
+      delivered: false,
+    });
+    return;
+  }
+  // Pairing follows the PICK, not the page's curated guess:
+  // a lone file must never arrive as a half of a pair, or the
+  // engine waits forever for a second half. A pair is only
+  // meaningful with exactly two URLs.
+  const pair = !!(msg && msg.pair) && urls.length === 2;
+  const delivered = send({
+    type: "capture",
+    url: ctx.pageUrl,
+    urls,
+    referer: ctx.referer,
+    userAgent: ctx.userAgent,
+    meta: ctx.meta,
+    pair,
+  });
+  sendResponse({
+    ok: true,
+    urls: urls.length,
+    delivered,
+    error: delivered ? null : state.lastError || "DM host not reachable",
+  });
+}
+
 // Messages from content scripts / popup.
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg) return;
@@ -1250,6 +1383,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
       });
       return true; // async
+    case "grab-choice":
+      // The popup's picker reply after a `reason: "picker"`
+      // grab. `msg.urls` is the user's pick; the page context
+      // comes from `lastGrab`, never from the popup.
+      handleGrabChoice(msg.tabId, msg, sendResponse);
+      return true;
     case "download-click": {
       // **Primary takeover path.** The content script has already
       // synchronously suppressed the browser's default "start a

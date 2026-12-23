@@ -206,6 +206,59 @@
         color: var(--muted);
         font-size: 11px;
       }
+      .picker {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .picker[hidden] {
+        display: none;
+      }
+      .picker-head {
+        margin: 0;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .picker-list {
+        display: grid;
+        gap: 4px;
+        max-height: 170px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      .picker-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        padding: 5px 6px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .picker-item:hover {
+        border-color: var(--muted);
+      }
+      .picker-item input {
+        margin: 2px 0 0;
+        flex: none;
+        accent-color: var(--accent);
+      }
+      .picker-text {
+        display: grid;
+        gap: 1px;
+        min-width: 0;
+      }
+      .picker-name {
+        font-weight: 600;
+      }
+      .picker-sub {
+        color: var(--faint);
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     </style>
   </head>
   <body>
@@ -227,6 +280,27 @@
          focusable so keyboard/AT users can read it without hovering. -->
     <p id="status" tabindex="0" title="Checking…">Checking…</p>
     <div id="err-detail" class="err-detail"></div>
+    <!-- Shown instead of the grab button when the page holds
+         several distinct media assets: the user picks which one
+         goes to DM (an ad before the content is the classic case). -->
+    <div id="picker" class="picker" hidden>
+      <p class="picker-head">
+        Several media assets found on this page — pick one to
+        send to DM:
+      </p>
+      <div
+        id="picker-list"
+        class="picker-list"
+        role="radiogroup"
+        aria-label="Media assets on this page"
+      ></div>
+      <button id="picker-send" class="primary">
+        Send selected to DM
+      </button>
+      <div class="link-row">
+        <button id="picker-cancel">Cancel</button>
+      </div>
+    </div>
     <button id="grab" class="primary">Grab page media</button>
     <div class="link-row">
       <button id="open">Re-check host</button>

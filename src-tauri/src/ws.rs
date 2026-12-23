@@ -180,96 +180,103 @@ pub fn handshake<R: BufRead, W: Write>(
 /// servers MUST close the connection on an unmasked
 /// client frame).
 pub fn read_text_frame<R: Read>(reader: &mut R) -> io::Result<Option<String>> {
-    // Two header bytes.
-    let mut head = [0u8; 2];
-    if let Err(e) = reader.read_exact(&mut head) {
-        if e.kind() == io::ErrorKind::UnexpectedEof {
-            return Ok(None);
+    // A message may arrive as several frames: the first with
+    // opcode 0x1 and FIN clear, then continuation frames
+    // (opcode 0x0) until one carries FIN. Browsers fragment
+    // large client messages, and a grab whose candidate list
+    // is long enough to cross the frame boundary used to be
+    // dropped wholesale ("fragmented WebSocket frames are not
+    // supported") — which looked to the user exactly like DM
+    // being down. Reassemble instead.
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        // Two header bytes.
+        let mut head = [0u8; 2];
+        if let Err(e) = reader.read_exact(&mut head) {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                return Ok(None);
+            }
+            return Err(e);
         }
-        return Err(e);
-    }
-    let fin = head[0] & 0x80 != 0;
-    let opcode = head[0] & 0x0F;
-    let masked = head[1] & 0x80 != 0;
-    let mut len = (head[1] & 0x7F) as u64;
+        let fin = head[0] & 0x80 != 0;
+        let opcode = head[0] & 0x0F;
+        let masked = head[1] & 0x80 != 0;
+        let mut len = (head[1] & 0x7F) as u64;
 
-    if !fin {
-        // We don't support fragmentation. The browser
-        // never fragments small control messages, so this
-        // is almost certainly an attack or a buggy client.
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "fragmented WebSocket frames are not supported",
-        ));
-    }
-
-    // 0x0 = continuation, 0x1 = text, 0x2 = binary, 0x8 =
-    // close, 0x9 = ping, 0xA = pong. We accept text and
-    // close; treat ping/pong as no-ops (we don't reply
-    // because we have nothing to send unsolicited); reject
-    // everything else.
-    match opcode {
-        0x1 => {} // text — fall through to read payload
-        0x8 => return Ok(None), // close
-        0x9 | 0xA => {
-            // ping/pong: read + discard the payload, recurse
-            // for the next frame. The browser never pings
-            // mid-session in practice.
-            let _ = read_and_discard_frame(reader, masked, len)?;
-            return read_text_frame(reader);
+        // 0x0 = continuation, 0x1 = text, 0x2 = binary, 0x8 =
+        // close, 0x9 = ping, 0xA = pong. We accept text and
+        // continuation; treat ping/pong as no-ops (we don't
+        // reply because we have nothing to send unsolicited);
+        // reject everything else.
+        match opcode {
+            0x1 | 0x0 => {} // text (first fragment) / continuation
+            0x8 => return Ok(None), // close
+            0x9 | 0xA => {
+                // ping/pong: read + discard the payload, then
+                // keep reading the message. Control frames may
+                // legally interleave between fragments.
+                let _ = read_and_discard_frame(reader, masked, len)?;
+                continue;
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unsupported WebSocket opcode: 0x{:x}", opcode),
+                ));
+            }
         }
-        _ => {
+
+        if !masked {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("unsupported WebSocket opcode: 0x{:x}", opcode),
+                "client frame is not masked (RFC 6455 §5.1 violation)",
             ));
         }
-    }
 
-    if !masked {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "client frame is not masked (RFC 6455 §5.1 violation)",
-        ));
-    }
+        // Extended payload length.
+        if len == 126 {
+            let mut ext = [0u8; 2];
+            reader.read_exact(&mut ext)?;
+            len = u16::from_be_bytes(ext) as u64;
+        } else if len == 127 {
+            let mut ext = [0u8; 8];
+            reader.read_exact(&mut ext)?;
+            len = u64::from_be_bytes(ext);
+        }
 
-    // Extended payload length.
-    if len == 126 {
-        let mut ext = [0u8; 2];
-        reader.read_exact(&mut ext)?;
-        len = u16::from_be_bytes(ext) as u64;
-    } else if len == 127 {
-        let mut ext = [0u8; 8];
-        reader.read_exact(&mut ext)?;
-        len = u64::from_be_bytes(ext);
-    }
+        // Defensive: cap the reassembled message at 1 MiB. The
+        // browser sends small JSON control messages; anything
+        // bigger is an attack or a bug.
+        if len > 1024 * 1024 || out.len() + len as usize > 1024 * 1024 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("WebSocket frame too large: {} bytes", len),
+            ));
+        }
 
-    // Defensive: cap the payload at 1 MiB. The browser
-    // sends small JSON control messages; anything bigger
-    // is an attack or a bug.
-    if len > 1024 * 1024 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("WebSocket frame too large: {} bytes", len),
-        ));
-    }
+        // Mask key + masked payload.
+        let mut mask = [0u8; 4];
+        reader.read_exact(&mut mask)?;
+        let mut payload = vec![0u8; len as usize];
+        reader.read_exact(&mut payload)?;
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b ^= mask[i & 3];
+        }
+        out.extend_from_slice(&payload);
 
-    // Mask key + masked payload.
-    let mut mask = [0u8; 4];
-    reader.read_exact(&mut mask)?;
-    let mut payload = vec![0u8; len as usize];
-    reader.read_exact(&mut payload)?;
-    for (i, b) in payload.iter_mut().enumerate() {
-        *b ^= mask[i & 3];
-    }
+        if !fin {
+            // More fragments follow.
+            continue;
+        }
 
-    let text = String::from_utf8(payload).map_err(|e| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("WebSocket text frame is not UTF-8: {e}"),
-        )
-    })?;
-    Ok(Some(text))
+        let text = String::from_utf8(out).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("WebSocket text frame is not UTF-8: {e}"),
+            )
+        })?;
+        return Ok(Some(text));
+    }
 }
 
 /// Helper: read and discard the body of a control frame
@@ -431,12 +438,60 @@ mod tests {
     }
 
     #[test]
-    fn read_text_frame_rejects_fragmented() {
-        // 0x01 = no-FIN+text (fragmented).
-        let frame = vec![0x01, 0x85, 0, 0, 0, 0, b'h', b'e', b'l', b'l', b'o'];
-        let mut reader = Cursor::new(frame);
-        let err = read_text_frame(&mut reader).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    fn read_text_frame_reassembles_fragments() {
+        // A message split across two masked frames:
+        // no-FIN text "hel", then FIN continuation "lo".
+        let mask = [0x11, 0x22, 0x33, 0x44];
+        let mask_payload = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ mask[i & 3])
+                .collect::<Vec<u8>>()
+        };
+
+        let mut first = vec![0x01, 0x80 | 3]; // no FIN, text, masked, len 3
+        first.extend_from_slice(&mask);
+        first.extend_from_slice(&mask_payload(b"hel"));
+
+        let mut second = vec![0x80, 0x80 | 2]; // FIN, continuation, masked, len 2
+        second.extend_from_slice(&mask);
+        second.extend_from_slice(&mask_payload(b"lo"));
+
+        let mut reader = Cursor::new([first, second].concat());
+        let got = read_text_frame(&mut reader).unwrap().unwrap();
+        assert_eq!(got, "hello");
+    }
+
+    #[test]
+    fn read_text_frame_tolerates_ping_between_fragments() {
+        // Control frames may legally interleave between
+        // fragments of one message.
+        let mask = [0x11, 0x22, 0x33, 0x44];
+        let mask_payload = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ mask[i & 3])
+                .collect::<Vec<u8>>()
+        };
+
+        let mut first = vec![0x01, 0x80 | 2];
+        first.extend_from_slice(&mask);
+        first.extend_from_slice(&mask_payload(b"hi"));
+
+        // FIN + ping, masked, 4-byte payload.
+        let mut ping = vec![0x89, 0x80 | 4];
+        ping.extend_from_slice(&mask);
+        ping.extend_from_slice(&mask_payload(b"ping"));
+
+        let mut second = vec![0x80, 0x80 | 2];
+        second.extend_from_slice(&mask);
+        second.extend_from_slice(&mask_payload(b"yo"));
+
+        let mut reader = Cursor::new([first, ping, second].concat());
+        let got = read_text_frame(&mut reader).unwrap().unwrap();
+        assert_eq!(got, "hiyo");
     }
 
     #[test]

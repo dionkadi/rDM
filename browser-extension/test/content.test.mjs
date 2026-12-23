@@ -1106,3 +1106,42 @@ test("grab: pages without metadata still collect media", async () => {
   assert.deepEqual(plain(res.meta), {});
   assert.equal(res.urls.length, 1);
 });
+
+test("the collect answer carries every asset for the picker", async () => {
+  // A page with the episode's stream AND a separate file:
+  // the curated guess is one of them, but the picker needs
+  // the whole list so the user can choose.
+  const mp4 = new FakeElement("a");
+  mp4.setAttribute("href", MP4);
+  const video = new FakeElement("video");
+  video.setAttribute("src", "https://cdn.example.test/stream.webm");
+
+  const { ctl } = bootContent({
+    anchors: {
+      "a[href]": [mp4],
+      "video, audio, source, picture source, track": [video],
+    },
+  });
+
+  let res = null;
+  ctl.tabsSendMessage(1, { type: "collect" }, (r) => {
+    res = r;
+  });
+
+  assert.ok(res, "the collect must answer");
+  assert.ok(
+    Array.isArray(res.choices) && res.choices.length === 2,
+    `choices must list every asset, got ${JSON.stringify(res.choices)}`,
+  );
+  // The curated guess stays first — curation only reorders.
+  assert.deepEqual(plain(res.choices[0].urls), plain(res.urls));
+  for (const choice of res.choices) {
+    assert.ok(Array.isArray(choice.urls) && choice.urls.length > 0);
+    assert.ok(choice.kind, "each asset is labelled with its kind");
+    assert.equal(typeof choice.host, "string");
+    assert.ok(
+      choice.duration === null || typeof choice.duration === "number",
+      "duration is seconds or unknown",
+    );
+  }
+});

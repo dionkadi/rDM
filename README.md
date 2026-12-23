@@ -172,7 +172,7 @@ Output: `browser-extension/dist/dm-grabber-<version>.zip` (Chromium) and `dm-gra
 
 - a content script that finds media on a page (`<video>`, `<source>`, `<audio>`, `<a>`, HLS `*.m3u8`, DASH `manifest` hints) and, when you click a download-looking link, sends it to DM instead of the browser;
 - a service worker that reaches the running app over `ws://127.0.0.1:9157/` (Chromium) or `com.app.dm.native` native messaging (Firefox);
-- a popup with **Grab page media**, **Test host connection**, and two switches for what the extension is allowed to take over.
+- a popup with **Grab page media**, **Test host connection**, and two switches for what the extension is allowed to take over; when a page holds several media assets, **Grab page media** lists them all (kind, duration, host) and sends only the one you pick — nothing leaves the browser until you choose; a dropped connection shows "reconnecting…", not a false "host not running".
 
 **Install (Chromium — no native binary, no host manifest):** start the DM app, unzip the released `dm-grabber-<version>.zip`, and load it unpacked from `chrome://extensions` → Developer mode → Load unpacked.
 

@@ -474,3 +474,64 @@ test("a disconnected badge state is published to content scripts", async () => {
   await settle(clock);
   assert.equal(pushes().at(-1).msg.state.connected, false);
 });
+
+test("a drop after a live session reports reconnecting, not a dead host", async () => {
+  const { clock, ctl } = boot();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+
+  const up = await new Promise((resolve) =>
+    ctl.sendMessage({ type: "get-status" }, resolve),
+  );
+  assert.equal(up.state.connected, true);
+  assert.equal(up.state.reconnecting, false);
+
+  ctl.ws.latest().simulateClose(1006);
+  await settle(clock);
+
+  const dropped = await new Promise((resolve) =>
+    ctl.sendMessage({ type: "get-status" }, resolve),
+  );
+  assert.equal(dropped.state.connected, false);
+  assert.equal(
+    dropped.state.reconnecting,
+    true,
+    "a drop after a successful connection is a retry, not a dead host",
+  );
+});
+
+test("a socket that never connected is not 'reconnecting'", async () => {
+  const { clock, ctl } = boot();
+  await settle(clock);
+  // No simulateOpen: this worker session has never been live.
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage({ type: "get-status" }, resolve),
+  );
+  assert.equal(res.state.connected, false);
+  assert.equal(
+    res.state.reconnecting,
+    false,
+    "never-connected is a real failure, not a transient",
+  );
+});
+
+test("a fresh connect clears the reconnecting flag", async () => {
+  const { clock, ctl } = boot();
+  await settle(clock);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  ctl.ws.latest().simulateClose(1006);
+  await settle(clock);
+
+  // The reconnect timer fires on the clock; the NEW socket is
+  // the one that must be opened.
+  await clock.advance(1500);
+  ctl.ws.latest().simulateOpen();
+  await settle(clock);
+  const res = await new Promise((resolve) =>
+    ctl.sendMessage({ type: "get-status" }, resolve),
+  );
+  assert.equal(res.state.connected, true);
+  assert.equal(res.state.reconnecting, false);
+});

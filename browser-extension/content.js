@@ -1016,6 +1016,48 @@ function collectMedia(hints) {
 
   const urls = candidates.flatMap((c) => c.urls);
 
+  // Every distinct media asset the scan saw, for the popup's
+  // picker. `urls` above is the single best guess; a page can
+  // legitimately hold several (an ad that plays before the
+  // content, a teaser next to the full video, the same stream
+  // at several resolutions). Curation can't tell which one the
+  // user wants, so the raw assets are offered alongside it and
+  // the user decides which to send — IDM-style. Curation only
+  // ever *reorders* this list: the best guess stays first.
+  const choiceDuration = (list) => {
+    for (const u of list) {
+      const s = durations.get(u);
+      if (s !== undefined) return s;
+    }
+    return null;
+  };
+  const choiceHost = (list) => {
+    try {
+      return new URL(list[0]).hostname;
+    } catch (_e) {
+      return "";
+    }
+  };
+  const choices = [];
+  const seenChoice = new Set();
+  const addChoice = (list, kind) => {
+    if (!list || list.length === 0) return;
+    // A pair and its two halves must not appear as three rows.
+    const key = list.slice().sort().join("\n");
+    if (seenChoice.has(key)) return;
+    seenChoice.add(key);
+    choices.push({
+      urls: list.slice(),
+      kind,
+      duration: choiceDuration(list),
+      host: choiceHost(list),
+    });
+  };
+  for (const c of candidates) addChoice(c.urls, c.kind);
+  for (const f of files) addChoice([f], "file");
+  for (const m of manifests) addChoice([m], "manifest");
+  for (const b of offerBases) addChoice([b.url], "segment");
+
   // Say where the URLs came from — and what was deliberately left out.
   // Without this, a grab that finds nothing (or declines fragments) is
   // indistinguishable from a broken button.
@@ -1105,6 +1147,10 @@ function collectMedia(hints) {
     referer: location.href,
     userAgent: navigator.userAgent,
     urls,
+    // The full asset list (see above). Empty for a page with a
+    // single asset, in which case the popup sends it straight
+    // away instead of asking.
+    choices,
     // Page metadata for the merged file (title / date / uploader).
     meta: collectPageMeta(),
     // Pairing intent: when true, the app must treat `urls` as ONE
