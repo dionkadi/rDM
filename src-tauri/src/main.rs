@@ -37,7 +37,7 @@ fn main() {
     // Mirrors the `closeToTray` setting in the user's stored
     // preferences. The initial value is loaded from the persisted
     // settings in `setup()`; every `update_settings` Tauri
-    // command (which the SettingsTabs "Close to system tray"
+    // command (which the SettingsSheet "Close to system tray"
     // toggle calls) refreshes the flag in place so toggling the
     // checkbox takes effect immediately for the next close
     // attempt — no app restart required.
@@ -141,7 +141,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             // Close-to-tray interception. The flag is read on
-            // every CloseRequested, so toggling it in SettingsTabs
+            // every CloseRequested, so toggling it in SettingsSheet
             // takes effect for the *next* close attempt (no app
             // restart required). When the flag is on, we cancel
             // the default close and hide the window — the user

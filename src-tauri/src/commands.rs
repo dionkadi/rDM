@@ -58,7 +58,7 @@ pub fn app_info() -> AppInfo {
 /// needs login", not "every future download uses these
 /// credentials". The `add_download` command wires the auth
 /// data through the same `set_headers_auth` path that the
-/// `AuthDialog` uses after creation.
+/// `AuthSheet` uses after creation.
 ///
 /// This command is **async** on purpose. Synchronous Tauri commands
 /// run on the main thread, and this one emits the `Added` event while
@@ -301,7 +301,7 @@ pub fn update_settings(
 ) {
     // Mirror `closeToTray` into the shared atomic that the
     // WindowEvent::CloseRequested handler reads. This is the
-    // hook that makes the SettingsTabs toggle take effect
+    // hook that makes the SettingsSheet toggle take effect
     // immediately for the *next* close attempt — without it, the
     // user would have to restart DM after toggling the checkbox.
     close_to_tray.store(settings.close_to_tray, std::sync::atomic::Ordering::Relaxed);
@@ -412,7 +412,7 @@ pub struct CookieImportResult {
 /// Two callers, both of which exist because the window is usually *behind*
 /// something else at that moment:
 ///   * a download finishing — nothing else tells the user;
-///   * a browser capture arriving — the `CaptureDialog` is a modal
+///   * a browser capture arriving — the `CaptureSheet` is a modal
 ///     inside a window the user is probably not looking at, so without
 ///     this a forwarded URL is effectively silent.
 #[tauri::command]

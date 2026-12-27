@@ -9,7 +9,7 @@ import { searchQuery } from "./ui";
 //
 // When the browser extension forwards a URL, the Tauri side emits a
 // `Captured` event on the `download-event` channel. We push it into
-// `captureQueue`; the `CaptureDialog` component renders the most
+// `captureQueue`; the `CaptureSheet` component renders the most
 // recent capture and lets the user confirm category / path /
 // filename before the URL is queued. The queue is a small array
 // (usually 0–2 items; rare to have more than one pending at a time)
@@ -55,6 +55,13 @@ let monitorTimer: ReturnType<typeof setInterval> | null = null;
 
 export function startSpeedMonitor(): void {
   stopSpeedMonitor();
+  // Seed the baseline so the first 1 Hz tick already reports a real rate
+  // instead of showing 0 B/s while transfers are visibly moving.
+  for (const d of get(downloads)) {
+    if (d.status === "downloading" || d.status === "connecting") {
+      prevMap[d.id] = d.downloaded;
+    }
+  }
   monitorTimer = setInterval(() => {
     const next: Record<string, number> = {};
     let agg = 0;
@@ -150,7 +157,7 @@ export async function addDownload(opts: {
   /** Per-download HTTP headers (Referer, User-Agent, Cookie, …).
    *  In-memory only — a restart clears them. The Tauri command
    *  attaches them via the same `set_headers_auth` path that the
-   *  AuthDialog uses. */
+   *  AuthSheet uses. */
   headers?: Record<string, string> | null;
   /** Per-download auth spec (Basic / Bearer / Digest). In-memory
    *  only. */
@@ -649,7 +656,7 @@ export async function startEventListener(): Promise<void> {
       const e = ev.payload;
       if (e.kind === "captured") {
         // Browser-extension capture: push into the capture queue
-        // so the `CaptureDialog` component can show the
+        // so the `CaptureSheet` component can show the
         // confirmation prompt. The dialog calls `addDownload()`
         // when the user clicks "Download", which is what actually
         // queues the task in the engine.
@@ -671,7 +678,7 @@ export async function startEventListener(): Promise<void> {
         enqueueCapture(captured);
         // Tell the user the way they'll notice from wherever they are.
         // They just clicked a link in their browser, so this window is
-        // almost always behind it and the CaptureDialog modal is
+        // almost always behind it and the CaptureSheet modal is
         // invisible to them — that is why "it doesn't notify" was the
         // complaint. When the window *is* focused the dialog plus the
         // in-app toast are feedback enough, so we skip the duplicate.

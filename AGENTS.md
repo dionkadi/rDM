@@ -8,14 +8,13 @@ Working contract for **AI coding agents and code contributors**. Read this befor
 |---|---|---|
 | `README.md` | humans evaluating / using DM | product pitch, install, quick start, usage, releasing, contributing |
 | `AGENTS.md` (this) | agents & contributors in the repo | exact commands, conventions, invariants, gotchas, verification |
-| `docs/UI_DESIGN_PLAN.md` | anyone touching UX | visual system + information-architecture target |
-| `docs/UI_REVIEW.md` | anyone auditing UX | first-round dated issue list, severity/priority, v2.1 change record |
-| `docs/UI_REVIEW_ROUND2.md` | anyone auditing UX | second-round issue list (failure paths, keyboard, lifecycle, contrast), reproductions and fix order |
 | `docs/CODE_REVIEW.md`, `docs/EXTENSION_AUDIT.md`, `docs/FIX_VERIFICATION.md`, `docs/bench/BENCHMARK_REPORT.md` | anyone auditing code | dated audit / benchmark snapshots — the evidence behind past decisions, **not** the live contract |
 | `CHANGELOG.md` / `RELEASE_NOTES.md` | users & maintainers | version history, bug narratives |
 | `TODO.md` | contributors | roadmap by maturity tier |
 
 Rules: a fact has **one canonical home**; the others link to it. User-facing prose (feature lists, install steps, screenshots, release instructions) is `README.md` only. Commands may appear in both files — verbatim command lines here, narrative there. Never duplicate a story (e.g. "why 0.4.2 broke X") outside `CHANGELOG.md`.
+
+UI/UX has no separate design document. The live contract is `src/app.css` (tokens, glass materials, themes, accessibility branches) plus `src/lib/components/**` (interaction and layout).
 
 ## Moving parts
 
@@ -89,10 +88,10 @@ node scripts/check-css-vars.mjs
 7. **Open-ended transfers** (`end == u64::MAX`, no `Content-Length`): send a plain GET with **no `Range:` header** (proxies 416 on ranges they can't satisfy), truncate the file, stream from 0. Not resumable across restarts. Auto-complete requires `downloaded >= OPEN_ENDED_MIN_BYTES` (1 KB) — below that it is `Error: open-ended transfer truncated at N B`. `ChunkState::size()` returns `u64::MAX` (no overflow in `remaining()`).
 8. **Progress persists mid-transfer**: the aggregator flushes SQLite every `PROGRESS_FLUSH_INTERVAL` (1 s) / `PROGRESS_FLUSH_BYTES` (1 MiB) + once at stream end. Without this, "starts at 7% instead of 30%" is the default behaviour.
 9. **Event/serialisation order** when adding fields: `crates/engine/src/model.rs` → `storage.rs` → `src-tauri/src/events.rs` → `src/lib/types.ts` → `src/lib/api.ts` → UI. Settings fields get `#[serde(default)]` so old rows load.
-10. **CSS custom properties must all resolve.** An undefined `var()` silently drops the whole declaration. Short-name aliases (`--surface`, `--border`, `--text-muted`, …) live in the **theme-agnostic** `:root` of `src/app.css` and point at `--color-*` tokens — never inside a single theme block. `scripts/check-css-vars.mjs` is the gate.
+10. **CSS custom properties must all resolve.** An undefined `var()` silently drops the whole declaration. Theme values live in `:root` and `[data-theme="light"]` in `src/app.css`; shared material and control tokens live in the theme-agnostic `:root`. Do not introduce an alias inside only one theme block. `scripts/check-css-vars.mjs` is the gate.
 11. **`window.__playinfo__`-style page expandos are invisible to content scripts** (isolated world). Firefox needs `window.wrappedJSObject` (`pageGlobal()`). Cross-frame media is observed in `background.js` via an **observational** `webRequest.onHeadersReceived` (never `webRequestBlocking`), bounded per-tab log persisted to `chrome.storage.session`.
 12. **Resource-timing buffer keeps the OLDEST entries.** Hence `content.js` runs at `document_start`, mirrors into a 400-entry ring via `PerformanceObserver`, and calls `clearResourceTimings()` in the callback.
-13. **Modal scroll containment is idempotent, not reference-counted.** `App.svelte`'s `setBodyScrollLocked(locked)` is driven by a level-triggered `$:` on `showSettings || showCommandPalette`: it returns early when `locked === scrollLocked` and otherwise sets `overflow: hidden !important` on `<html>`+`<body>`; `onDestroy` unlocks. A counter double-counts here — the reactive statement re-runs on every relevant store change, so the palette's "Open settings" path (settings opens while the palette is still up) increments twice and leaves the page frozen after both close. Every scrollable region inside a fixed panel declares `overscroll-behavior: contain`. New modal panels must join the same reactive condition.
+13. **Modal scroll containment is idempotent, not reference-counted.** `App.svelte`'s `setBodyScrollLocked(locked)` is driven by a level-triggered `$:` on `anyModalOpen` (settings, command palette, capture queue, auth target): it returns early when `locked === scrollLocked` and otherwise sets `overflow: hidden !important` on `<html>`+`<body>`; `onDestroy` unlocks. A counter double-counts here — the reactive statement re-runs on every relevant store change, so the palette's "Open settings" path (settings opens while the palette is still up) increments twice and leaves the page frozen after both close. The same flag drives `inert` on the app shell. Every scrollable region inside a fixed panel declares `overscroll-behavior: contain`. New modal panels must join the same reactive condition.
 
 ## Gotchas (symptom → cause → rule)
 
@@ -105,10 +104,10 @@ node scripts/check-css-vars.mjs
 - **Resume math**: workers use `chunk.resume_offset() = start + downloaded`; a fully-covered chunk (`remaining() == 0`) is **skipped**, never given a malformed `bytes=N-N-1` range.
 - **Row stuck on "Connecting" during HLS** → the HLS branch must set `Downloading` itself; `run_download` returns before its own transition.
 - **HLS progress jumps / reads 0 B/s** → `downloaded` must be on-disk **+ live** (`AtomicU64` for in-flight fetches).
-- **`fmtBytes`** is unit-aware to `YB` (`≥1024 YB` past that); open-ended chunks render `879 B · unknown total`, never the `u64::MAX` sentinel. `DownloadRow` detects non-finite `chunk.end`.
+- **`fmtBytes`** is unit-aware to `YB` (`≥1024 YB` past that); open-ended chunks render `879 B · unknown total`, never the `u64::MAX` sentinel. `DownloadCard` detects non-finite `chunk.end`.
 - **Tray/indicator link failure on Linux** → the `libayatana-appindicator3` dev files are missing at build time. Install the distro package (`libayatana-appindicator3-dev` on Debian/Ubuntu, `libayatana-appindicator-gtk3-devel` on Fedora) — this is the *loud* version; at runtime Tauri only logs tray failures.
 - **`cargo build --release` succeeds but the window stays blank / says "Could not connect to localhost"** → the binary was built without the `custom-protocol` feature, so it is dev-configured and loading `devUrl`. Build with `npm run tauri build` (or add `--features tauri/custom-protocol`).
-- **Dropdown menu "follows the wrong row"** → stale `transform` or missed `DropdownMenu` reset; it re-measures on resize/scroll, flips above, clamps horizontally, caret clamps to `[14, menuW-14]`.
+- **A floating menu lands in the wrong place** → `SelectMenu` / `ActionMenu` reuse `utils/popover.ts`; they portal to `<body>` because a `backdrop-filter` ancestor would otherwise become the containing block. Check the trigger binding and portal/popover update before adding one-off coordinates.
 - **Scheduler tests time out** → they deliberately use `tokio::time::timeout(100ms, ...)` to assert blocked acquires. Don't widen without understanding the intent.
 - **`reconnecting` ≠ connected.** A WS drop *after* a live socket sets `state.reconnecting` (popup shows "↻ DM host reconnecting…" and clears the failure detail); a socket that never connected this session stays a hard failure. Never read a 1006 drop as "DM host not running".
 - **Extension "won't connect" (WS close 1006 is undecidable)** → layer it: (1) `node browser-extension/scripts/check-host.mjs` distinguishes `refused` / `unreachable` / `no-response` (pre-0.4.2 app: line-JSON listener) / `http-error` / `bad-accept` / `ok` (plus `error` for unexpected failures); (2) popup error `Receiving end does not exist` = **no background worker** (repo folder loaded in Chrome — build with `browser-extension/scripts/dev-unpacked.sh`); (3) to test without the GUI use `src-tauri/probe-listener/` (real `ws.rs`, port 9158).
@@ -135,11 +134,20 @@ When the scan finds **several** assets, `collectMedia` also returns `choices` �
 - `commands.rs` is the whole frontend-facing command surface; add there + `invoke_handler!` + `lib/api.ts` wrapper + `lib/types.ts` mirror + capabilities if a plugin permission is needed.
 - Frontend stores are **not** persistent — rehydrate from `get_settings()` / `list_downloads()`. `$theme` (`dark|light|system`) persists to `localStorage["dm-theme"]`; `<html data-theme>` is set pre-paint by an inline script in `index.html`.
 - Progress event throttle: engine 150 ms, frontend speed tick 1 Hz — both load-bearing for UI perf.
-- UX work: read `docs/UI_DESIGN_PLAN.md` first.
+- UX work: start with `src/app.css` and the component being changed; keep both themes and the reduced-motion / reduced-transparency / increased-contrast branches intact.
+
+### UI/UX implementation (Liquid Glass)
+
+- **One visual source:** `src/app.css` owns the dark/light token sets, `.glass-panel` / `.glass-card` / `.glass-popover` / `.glass-strong` materials, shared `.btn` / `.input` / `.pill` / `.switch` controls, focus rings and system accessibility preferences.
+- **Composition:** `App.svelte` owns the shell, drag/drop, shortcuts and modal orchestration. Main pieces are `Sidebar`, `TopBar`, `AddComposer`, `ActivityCard`, `DownloadCard`, `SelectionBar`, `EmptyState`; overlays are `SettingsSheet`, `CommandPalette`, `CaptureSheet`, `AuthSheet`, `ToastStack`.
+- **No native selects inside glass:** `SelectMenu` and `ActionMenu` are custom, portal to `<body>`, and use `utils/popover.ts` fixed positioning. `SelectMenu` uses a combobox pattern and keeps focus on its trigger; `ActionMenu` focuses its first item. New pickers should use these.
+- **Modal mechanics:** sheets use `use:focusTrap`, the `materialize` transition (or reduced-motion fade), and a `.scrim`; App toggles `inert` on the shell and the idempotent body lock through `anyModalOpen`. Fixed scroll regions use `overscroll-behavior: contain`.
+- **Preview mode:** `npm run dev` seeds `src/lib/demo.ts` and an in-memory `previewSettings()` in `stores/settings.ts`, so the full UI (including settings and bridge states) is exercisable without Tauri. Preview data must never be persisted.
+- **Verify visually:** `npm run check`, `node scripts/check-css-vars.mjs`, `npm run build`, then inspect both themes at desktop and narrow widths (settings, capture/auth, command palette, selection bar and the extension popup).
 
 ## When you're stuck
 
 1. Engine behaviour → `manager.rs::run_download` + `task.rs` together.
 2. Serialisation mismatch → `model.rs` → `events.rs` → `types.ts` → `api.ts`.
 3. Extension transport → `scripts/check-host.mjs` first, popup error text second, never guess from close code 1006.
-4. Mystery CSS → `scripts/check-css-vars.mjs`, then the theme-agnostic alias block in `app.css`.
+4. Mystery CSS → `scripts/check-css-vars.mjs`, then the theme-agnostic shared token block in `app.css`.

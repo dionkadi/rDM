@@ -1,4 +1,4 @@
-// Fuzzy search utility — used by GlobalSearch and CommandPalette
+// Fuzzy search utility — used by the command palette and library search
 // Simple, fast, no dependencies
 
 export interface FuzzyMatch<T> {
@@ -85,4 +85,3 @@ function scoreString(text: string, query: string): { score: number; matches: num
 
   return { score, matches };
 }
-

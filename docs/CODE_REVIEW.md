@@ -101,7 +101,7 @@
 | 问题 | 归属 | 状态 |
 |---|---|---|
 | AGENTS.md 425 行叙事膨胀、与 README 职责纠缠 | 文档 | ✅ 重构为 130 行（归属表置顶、规则保留、故事压缩） |
-| `UI_DESIGN_PLAN.md` 被删但 AGENTS/README 仍引用 | 文档 | ✅ 以 v2 设计规范重建 `docs/UI_DESIGN_PLAN.md` |
+| UI 设计文档与实现脱节 | 文档 | ✅ Liquid Glass 重构后整体移除；AGENTS 改为指向 `src/app.css` 与组件实现 |
 | README 过时内容（测试数、发布示例版本） | 文档 | ✅ 修正并吸收发布流程 |
 | `design-tokens.ts` 与 `app.css` 数值脱节（280 vs 248px 等） | 前端 | ✅ 同步，声明 app.css 为唯一真源 |
 | README 宣称的 demo 模式实际不可用（`refreshDownloads` 吞错致 catch 永不触发） | 前端 | ✅ 改为先探测 `api.listDownloads()` |

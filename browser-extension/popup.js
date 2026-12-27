@@ -134,8 +134,7 @@ function headline(connected, kind, reconnecting) {
 /**
  * The title row carries the host state as a dot *and* a word, so the
  * connection is legible without reading the one-line detail or relying
- * on colour alone (docs/UI_DESIGN_PLAN.md §1, §9). `state === null` is
- * the pre-first-probe case.
+ * on colour alone. `state === null` is the pre-first-probe case.
  */
 function setHostState(state, connected, kind) {
   if (!hostDot || !hostLabel) return;

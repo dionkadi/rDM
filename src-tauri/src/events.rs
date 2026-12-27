@@ -8,7 +8,7 @@
 //! user expects a confirmation dialog — IDM-style — before the file
 //! hits the queue. So the native host doesn't `manager.add()` on
 //! capture; it emits a `Captured` event and the frontend shows the
-//! `CaptureDialog` for the user to confirm category / path /
+//! `CaptureSheet` for the user to confirm category / path /
 //! filename. Only when the user clicks "Download" does the frontend
 //! call the `add_download` Tauri command, which is the path that
 //! actually constructs the engine `Download` and starts the task.

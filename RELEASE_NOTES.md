@@ -13,7 +13,14 @@ complete when they don't.
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **A new Liquid Glass interface.** A ground-up redesign replaces the old
+  ledger UI with floating glass surfaces, a library sidebar, a persistent add
+  composer, richer download cards, redesigned settings and capture/auth
+  sheets, a command palette and a matching extension popup. Motion and
+  materials adapt to reduced-motion, reduced-transparency and
+  increased-contrast preferences.
 
 ## [0.8.0] - 2026-11-16
 

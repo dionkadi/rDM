@@ -1,25 +1,20 @@
-// Component barrel export
-export { default as DownloadRow } from "./DownloadRow.svelte";
-export { default as FileIcon } from "./FileIcon.svelte";
-export { default as ProgressBar } from "./ProgressBar.svelte";
-export { default as DropdownMenu } from "./DropdownMenu.svelte";
-export { default as InlineSpeedLimit } from "./InlineSpeedLimit.svelte";
-export { default as GlobalSearch } from "./GlobalSearch.svelte";
+export { default as Sidebar } from "./Sidebar.svelte";
+export { default as TopBar } from "./TopBar.svelte";
+export { default as AddComposer } from "./AddComposer.svelte";
+export { default as ActivityCard } from "./ActivityCard.svelte";
+export { default as DownloadCard } from "./DownloadCard.svelte";
+export { default as EmptyState } from "./EmptyState.svelte";
+export { default as SelectionBar } from "./SelectionBar.svelte";
+export { default as SettingsSheet } from "./SettingsSheet.svelte";
 export { default as CommandPalette } from "./CommandPalette.svelte";
-export { default as SmartFilters } from "./SmartFilters.svelte";
-export { default as SettingsTabs } from "./SettingsTabs.svelte";
-export { default as StatusBar } from "./StatusBar.svelte";
-export { default as Toast } from "./Toast.svelte";
-export { default as CaptureDialog } from "./CaptureDialog.svelte";
-export { default as BulkActionBar } from "./BulkActionBar.svelte";
-export { default as AuthDialog } from "./AuthDialog.svelte";
-// `authTarget` is the writable store that controls the
-// per-download auth dialog's visibility. It lives in a
-// sibling `.ts` module (not in the Svelte component's
-// `<script>` block) because Svelte's TypeScript surface
-// only re-exports the component's default export — named
-// `export const` values inside `<script>` are not reachable
-// from the outside. See `./authTarget.ts` for the store
-// itself.
+export { default as CaptureSheet } from "./CaptureSheet.svelte";
+export { default as AuthSheet } from "./AuthSheet.svelte";
+export { default as ToastStack } from "./ToastStack.svelte";
+export { default as ActionMenu } from "./ActionMenu.svelte";
+export { default as SelectMenu } from "./SelectMenu.svelte";
+export { default as FileBadge } from "./FileBadge.svelte";
+export { default as ProgressMeter } from "./ProgressMeter.svelte";
+export { default as Sparkline } from "./Sparkline.svelte";
+export { default as BrandMark } from "./BrandMark.svelte";
+export { default as Icon } from "./Icon.svelte";
 export { authTarget } from "./authTarget";
-export { default as SpeedGraph } from "../SpeedGraph.svelte";

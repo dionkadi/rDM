@@ -16,6 +16,22 @@ remains the detailed source of truth.
 
 ## [Unreleased]
 
+### Changed — Liquid Glass interface
+
+- **A ground-up UI/UX redesign replaces the ledger interface.** The app now
+  floats glass surfaces over an ambient light field: a library sidebar, a
+  persistent add composer, a compact activity card, card-based download rows
+  with expandable transfer details, and reworked settings, command palette,
+  capture/auth sheets and extension popup. The previous UI components, UI
+  design/review documents and UI screenshots were removed; the live design
+  system is `src/app.css` plus `src/lib/components/**`.
+- **Interaction follows Apple's fluid-interface principles:** press feedback
+  on pointer-down, spring-like surface motion, anchored popovers, focus
+  trapping, an inert background behind sheets, and reduced-motion,
+  reduced-transparency and increased-contrast adaptations.
+- **Preview mode now carries in-memory settings**, so the full interface,
+  including settings, can be exercised without the Tauri engine.
+
 ### Changed — "Grab page media" offers a choice when a page holds several assets
 
 - **A page with an ad video in front of the actual content used to grab the ad.**
@@ -94,12 +110,10 @@ remains the detailed source of truth.
   dot, one line of state, an inline error detail that keeps the diagnostic
   prose next to the raw code, and the two behaviour switches.
 
-### Fixed — the two UI audit rounds (30 + 17 findings)
+### Fixed — the two earlier UI audit rounds (30 + 17 findings)
 
-Every item is catalogued with a reproduction in
-[`docs/UI_REVIEW.md`](docs/UI_REVIEW.md) and
-[`docs/UI_REVIEW_ROUND2.md`](docs/UI_REVIEW_ROUND2.md). The user-visible
-ones:
+Those audit snapshots were retired with the Liquid Glass redesign; the
+fixes remain. The user-visible ones:
 
 - **A popup error detail dropped its prose** and showed only the `<code>`
   fragments — the one screen whose job is explaining a failure explained

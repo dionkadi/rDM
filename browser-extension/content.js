@@ -342,7 +342,7 @@ function onClickCapture(e) {
       // and the browser's current User-Agent. The native
       // host relays these to the Tauri side, which
       // pre-fills the per-download headers so the user
-      // can confirm them in the CaptureDialog. Some
+      // can confirm them in DM's capture sheet. Some
       // servers (paywalled content, mobile-only mirrors)
       // gate downloads on these headers, and clicking a
       // link is the moment we know what the page Referer

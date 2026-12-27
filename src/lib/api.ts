@@ -48,10 +48,10 @@ export function addDownload(opts: {
   */
  headers?: Record<string, string> | null;
  /**
-  * Per-download auth. In-memory only. The frontend's
-  * AuthDialog is the canonical way to set this; the
-  * CaptureDialog only sets it for browser-captured URLs
-  * when the user has confirmed cookies / Referer.
+ * Per-download auth. In-memory only. The frontend's
+ * AuthSheet is the canonical way to set this; the
+ * CaptureSheet only sets it for browser-captured URLs
+ * when the user has confirmed cookies / Referer.
   */
  auth?: HeadersAuth | null;
 }): Promise<Download> {
@@ -270,7 +270,7 @@ export function importBrowserCookies(
  * Show a desktop notification.
  *
  * Used for download completion and for a browser capture arriving. A
- * capture notification exists because the `CaptureDialog` is a modal
+ * capture notification exists because the `CaptureSheet` is a modal
  * inside a window the user is almost certainly not looking at — they
  * just clicked a link in their browser — so without it the capture is
  * silent until they happen to switch back.

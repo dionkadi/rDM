@@ -4,16 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#050812" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
     <title>DM — Download Manager</title>
+    <style>
+      html { background: #050812; }
+      html[data-theme="light"] { background: #e8effc; }
+    </style>
     <script>
-      // Apply theme before paint to avoid a flash of wrong theme
+      // Apply theme before paint to avoid a flash of the wrong material.
       (function () {
         try {
           var stored = localStorage.getItem("dm-theme");
-          var theme = stored === "light" || stored === "dark" ? stored
-            : stored === "system"
-              ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
-              : "dark";
+          var prefersLight = matchMedia("(prefers-color-scheme: light)").matches;
+          var theme = stored === "light" || stored === "dark"
+            ? stored
+            : (prefersLight ? "light" : "dark");
           document.documentElement.setAttribute("data-theme", theme);
         } catch (e) { /* ignore */ }
       })();

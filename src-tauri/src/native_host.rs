@@ -1,6 +1,6 @@
 //! Listens for URLs forwarded by the browser native-messaging host
 //! (`dm-native-host`) and surfaces them to the user as a
-//! confirmation dialog (`CaptureDialog` in the Svelte SPA).
+//! confirmation sheet (`CaptureSheet` in the Svelte SPA).
 //!
 //! The previous implementation called `DownloadManager::add()`
 //! directly when a URL arrived, which is why every click on a
@@ -16,7 +16,7 @@
 //!      suggested filename (extracted from the URL path or
 //!      `Content-Disposition` via `protocol::suggest_filename`),
 //!      and the current default save directory.
-//!   3. The frontend shows a modal (`CaptureDialog.svelte`) with
+//!   3. The frontend shows a modal (`CaptureSheet.svelte`) with
 //!      editable filename, a category dropdown, and a save-path
 //!      preview. Only when the user clicks "Download" does the
 //!      frontend call the `add_download` Tauri command, which is

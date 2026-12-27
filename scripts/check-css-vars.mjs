@@ -3,16 +3,14 @@
 // CSS custom properties fail *silently*. An undefined `--x` makes the
 // whole declaration invalid at computed-value time, so
 //
-//     .btn.primary { background: var(--color-accent); color: #fff; }
+//     .btn-primary { background: var(--accent-top); color: var(--accent-contrast); }
 //
 // simply drops the background and inherits the less specific rule —
 // white text on the near-white elevated surface, i.e. an invisible
 // button, with nothing in the console. Neither `svelte-check` nor
-// Vite's build has anything to say about it. That is exactly how the
-// CaptureDialog "Download" button disappeared: the
-// `--color-accent*` aliases lived inside `[data-theme="light"]`
-// only (so dark mode was already wrong), and an unrelated edit that
-// deleted those three lines broke light mode too.
+// Vite's build has anything to say about it. That is how a primary
+// action can disappear: a token defined in only one theme block, or a
+// shared token removed while a component still references it.
 //
 // So: every `var(--name)` in `src/` must either be defined somewhere
 // in `src/`, or supply a fallback (`var(--name, value)`).

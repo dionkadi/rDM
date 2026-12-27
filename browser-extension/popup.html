@@ -2,326 +2,720 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
     <title>DM Grabber</title>
     <style>
-      /* Instrument language, same tokens as the app (docs/UI_DESIGN_PLAN.md).
-         Flat surfaces, hairlines, one accent, sentence case. */
+      /* DM Grabber popup — the same liquid glass material as the app.
+         The popup is self-contained: no shared stylesheet, no network fonts. */
       :root {
-        color-scheme: light dark;
-        --bg: #f4f5f7;
-        --panel: #ffffff;
-        --fg: #1b1e24;
-        --muted: #5f6673;
-        --faint: #676e7c;
-        --border: rgba(17, 20, 26, 0.1);
-        --border-2: rgba(17, 20, 26, 0.06);
-        --accent: #0d7a5e;
-        --accent-dim: rgba(13, 122, 94, 0.1);
-        --danger: #c0392f;
-        --danger-dim: rgba(192, 57, 47, 0.1);
-        --success: #1d7a4e;
-        --warning: #a26a00;
+        color-scheme: dark;
+        --font: system-ui, -apple-system, "SF Pro Text", "Segoe UI", "Noto Sans SC",
+          "PingFang SC", "Microsoft YaHei", sans-serif;
+        --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+        --bg: #050812;
+        --text: #f4f7ff;
+        --secondary: #b8c4df;
+        --tertiary: #8d9ab9;
+        --glass: rgba(12, 19, 38, 0.56);
+        --glass-strong: rgba(13, 21, 42, 0.74);
+        --glass-border: rgba(255, 255, 255, 0.16);
+        --glass-border-strong: rgba(255, 255, 255, 0.28);
+        --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 42%);
+        --glass-shadow: 0 28px 70px -30px rgba(0, 0, 0, 0.85);
+        --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+        --control: rgba(255, 255, 255, 0.075);
+        --control-hover: rgba(255, 255, 255, 0.13);
+        --border: rgba(255, 255, 255, 0.16);
+        --field: rgba(4, 10, 24, 0.34);
+        --track: rgba(255, 255, 255, 0.13);
+        --accent: #7cdcff;
+        --accent-top: #a4edff;
+        --accent-bottom: #5f8cff;
+        --accent-contrast: #031321;
+        --accent-soft: rgba(124, 220, 255, 0.14);
+        --accent-glow: rgba(95, 149, 255, 0.55);
+        --success: #57e4ae;
+        --success-soft: rgba(87, 228, 174, 0.14);
+        --warning: #ffd166;
+        --warning-soft: rgba(255, 209, 102, 0.14);
+        --danger: #ff7b8c;
+        --danger-soft: rgba(255, 123, 140, 0.14);
+        --focus: #9be4ff;
+        --focus-soft: rgba(124, 220, 255, 0.2);
+        --ambient-1: rgba(48, 107, 255, 0.72);
+        --ambient-2: rgba(0, 208, 255, 0.4);
+        --ambient-3: rgba(165, 83, 255, 0.45);
       }
-      @media (prefers-color-scheme: dark) {
+
+      @media (prefers-color-scheme: light) {
         :root {
-          --bg: #17191e;
-          --panel: #1e2128;
-          --fg: #e6e8eb;
-          --muted: #9ba1ab;
-          --faint: #8c95a4;
-          --border: rgba(255, 255, 255, 0.08);
-          --border-2: rgba(255, 255, 255, 0.05);
-          --accent: #41c9a2;
-          --accent-dim: rgba(65, 201, 162, 0.12);
-          --danger: #e5716a;
-          --danger-dim: rgba(229, 113, 106, 0.12);
-          --success: #54c68f;
-          --warning: #dfa84e;
+          color-scheme: light;
+          --bg: #e8effc;
+          --text: #0d1730;
+          --secondary: #3e4c6a;
+          --tertiary: #5b6986;
+          --glass: rgba(255, 255, 255, 0.62);
+          --glass-strong: rgba(255, 255, 255, 0.84);
+          --glass-border: rgba(255, 255, 255, 0.74);
+          --glass-border-strong: rgba(255, 255, 255, 0.95);
+          --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 44%);
+          --glass-shadow: 0 28px 70px -34px rgba(30, 62, 122, 0.35);
+          --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(18, 38, 78, 0.06);
+          --control: rgba(255, 255, 255, 0.46);
+          --control-hover: rgba(255, 255, 255, 0.7);
+          --border: rgba(18, 42, 86, 0.14);
+          --field: rgba(255, 255, 255, 0.54);
+          --track: rgba(18, 42, 86, 0.14);
+          --accent: #0067d9;
+          --accent-top: #4a9cff;
+          --accent-bottom: #0066d6;
+          --accent-contrast: #ffffff;
+          --accent-soft: rgba(0, 103, 217, 0.1);
+          --accent-glow: rgba(0, 103, 217, 0.35);
+          --success: #0e7f5a;
+          --success-soft: rgba(14, 127, 90, 0.1);
+          --warning: #946000;
+          --warning-soft: rgba(148, 96, 0, 0.1);
+          --danger: #c0354a;
+          --danger-soft: rgba(192, 53, 74, 0.1);
+          --focus: #0067d9;
+          --focus-soft: rgba(0, 103, 217, 0.18);
+          --ambient-1: rgba(86, 154, 255, 0.5);
+          --ambient-2: rgba(0, 190, 235, 0.28);
+          --ambient-3: rgba(178, 120, 255, 0.32);
         }
       }
-      body {
-        font-family:
-          system-ui,
-          -apple-system,
-          "Segoe UI",
-          "Noto Sans SC",
-          "PingFang SC",
-          sans-serif;
-        width: 300px;
-        margin: 0;
-        padding: 12px 12px 10px;
-        background: var(--bg);
-        color: var(--fg);
-        font-size: 12px;
+
+      * {
+        box-sizing: border-box;
       }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      html,
+      body {
+        margin: 0;
+      }
+
+      body {
+        position: relative;
+        width: 324px;
+        padding: 12px;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 12px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .ambient {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        pointer-events: none;
+        background: var(--bg);
+      }
+
+      .ambient span {
+        position: absolute;
+        border-radius: 50%;
+        filter: blur(12px);
+      }
+
+      .ambient .one {
+        width: 290px;
+        height: 290px;
+        left: -140px;
+        top: -170px;
+        background: radial-gradient(circle at 45% 45%, var(--ambient-1), transparent 64%);
+      }
+
+      .ambient .two {
+        width: 240px;
+        height: 240px;
+        right: -110px;
+        top: -80px;
+        background: radial-gradient(circle at 50% 50%, var(--ambient-2), transparent 62%);
+      }
+
+      .ambient .three {
+        width: 260px;
+        height: 260px;
+        right: -80px;
+        bottom: -160px;
+        background: radial-gradient(circle at 50% 50%, var(--ambient-3), transparent 64%);
+      }
+
+      .panel {
+        position: relative;
+        z-index: 1;
+        padding: 14px;
+        border: 1px solid var(--glass-border);
+        border-radius: 24px;
+        background: var(--glass-sheen), var(--glass);
+        box-shadow: var(--glass-inset), var(--glass-shadow);
+        -webkit-backdrop-filter: blur(22px) saturate(150%);
+        backdrop-filter: blur(22px) saturate(150%);
+      }
+
       .head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
       }
-      h3 {
-        margin: 0;
-        font-size: 13px;
-        font-weight: 600;
+
+      .brand {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
+        min-width: 0;
       }
+
+      .logo {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        color: #041321;
+        background:
+          radial-gradient(120% 120% at 18% 0%, rgba(255, 255, 255, 0.8), transparent 42%),
+          linear-gradient(145deg, #a5efff, #6f9bff 48%, #ad7dff);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.75),
+          0 9px 22px -12px var(--accent-glow);
+      }
+
+      .logo svg {
+        width: 18px;
+        height: 18px;
+      }
+
+      .brand-copy {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.15;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .brand-sub {
+        margin-top: 3px;
+        color: var(--tertiary);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
       .host-state {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        font-size: 11px;
-        color: var(--muted);
+        gap: 6px;
+        flex: none;
+        padding: 5px 9px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--control);
+        color: var(--secondary);
+        font-size: 10px;
+        font-weight: 600;
         white-space: nowrap;
       }
+
       .host-dot {
-        width: 7px;
-        height: 7px;
+        width: 6px;
+        height: 6px;
+        flex: none;
         border-radius: 50%;
-        background: var(--faint);
-        flex: none;
+        background: var(--tertiary);
       }
-      .host-dot.ok { background: var(--success); }
-      .host-dot.err { background: var(--danger); }
-      .host-dot.checking { background: var(--faint); }
-      h3 .logo {
-        width: 18px;
-        height: 18px;
-        background: var(--accent);
-        border-radius: 5px;
-        display: grid;
-        place-items: center;
-        color: var(--bg);
-        flex: none;
+
+      .host-dot.ok {
+        background: var(--success);
+        box-shadow: 0 0 0 3px var(--success-soft);
       }
-      h3 .logo svg {
-        width: 11px;
-        height: 11px;
+
+      .host-dot.err {
+        background: var(--danger);
+        box-shadow: 0 0 0 3px var(--danger-soft);
       }
-      /* The host state lives in the title row as a dot + label; this is
-         its one line of detail. Long diagnostics are ellipsised visually
-         and kept in full in the `title` (and in #err-detail below). */
+
+      .host-dot.checking {
+        background: var(--tertiary);
+        animation: breathe 1.8s ease-in-out infinite;
+      }
+
       #status {
-        color: var(--muted);
+        min-height: 16px;
+        margin: 10px 0 11px;
+        color: var(--secondary);
         font-size: 11px;
-        margin: 7px 0 10px;
-        padding-bottom: 8px;
-        border-bottom: 1px solid var(--border-2);
-        min-height: 13px;
         font-variant-numeric: tabular-nums;
-        white-space: nowrap;
+        line-height: 1.45;
         overflow: hidden;
         text-overflow: ellipsis;
+        white-space: nowrap;
       }
+
+      #status:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
+
+      #status.ok {
+        color: var(--success);
+      }
+
+      #status.err {
+        color: var(--danger);
+      }
+
+      #status.warn {
+        color: var(--warning);
+      }
+
       button {
+        font: inherit;
         cursor: pointer;
-        font-family: inherit;
-        font-size: 12px;
-        font-weight: 500;
-        border-radius: 6px;
+        border-radius: 999px;
         transition:
-          background 0.12s,
-          border-color 0.12s;
+          background 120ms ease,
+          border-color 120ms ease,
+          color 120ms ease,
+          filter 120ms ease,
+          transform 120ms ease;
       }
+
+      button:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      button:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
       button.primary {
+        display: flex;
+        align-items: center;
+        justify-content: center;
         width: 100%;
-        padding: 8px 12px;
-        background: var(--accent);
-        color: var(--bg);
-        border: 1px solid transparent;
-        font-weight: 600;
+        min-height: 40px;
+        padding: 0 14px;
+        border: 0;
+        background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom));
+        color: var(--accent-contrast);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.005em;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.4),
+          0 14px 28px -16px var(--accent-glow);
       }
-      button.primary:hover {
-        filter: brightness(1.08);
+
+      button.primary:hover:not(:disabled) {
+        filter: brightness(1.06) saturate(1.04);
       }
+
       .link-row {
         display: flex;
         gap: 6px;
         margin-top: 6px;
       }
+
       .link-row button {
         flex: 1;
-        padding: 5px 8px;
-        background: transparent;
-        color: var(--muted);
+        min-height: 32px;
+        padding: 0 8px;
         border: 1px solid var(--border);
+        background: var(--control);
+        color: var(--secondary);
+        font-size: 11px;
+        font-weight: 600;
       }
-      .link-row button:hover {
-        color: var(--fg);
-        border-color: var(--muted);
+
+      .link-row button:hover:not(:disabled) {
+        border-color: var(--glass-border-strong);
+        background: var(--control-hover);
+        color: var(--text);
       }
+
       .toggles {
-        margin-top: 10px;
-        border-top: 1px solid var(--border-2);
-        padding-top: 8px;
         display: grid;
-        gap: 7px;
+        gap: 10px;
+        margin-top: 11px;
+        padding-top: 11px;
+        border-top: 1px solid var(--border);
       }
+
       label.opt {
         display: flex;
         align-items: flex-start;
-        gap: 7px;
-        font-size: 11px;
-        line-height: 1.35;
+        gap: 9px;
         cursor: pointer;
       }
+
       label.opt input {
-        margin: 2px 0 0;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+      }
+
+      .switch {
+        position: relative;
         flex: none;
-        accent-color: var(--accent);
+        width: 36px;
+        height: 22px;
+        margin-top: 1px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--track);
+        transition:
+          background 180ms ease,
+          border-color 180ms ease;
       }
-      label.opt .why {
-        display: block;
-        color: var(--faint);
+
+      .knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 2px 7px rgba(0, 0, 0, 0.32);
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      label.opt input:checked + .switch {
+        border-color: transparent;
+        background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom));
+      }
+
+      label.opt input:checked + .switch .knob {
+        transform: translateX(14px);
+      }
+
+      label.opt input:focus-visible + .switch {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .opt-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .opt-title {
+        color: var(--text);
         font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
       }
-      #status.ok { color: var(--success); }
-      #status.err { color: var(--danger); }
-      #status.warn { color: var(--warning); }
+
+      .why {
+        display: block;
+        color: var(--tertiary);
+        font-size: 10px;
+        line-height: 1.4;
+      }
+
       .err-detail {
         display: none;
-        margin: 0 0 10px;
-        padding: 7px 9px;
-        background: var(--danger-dim);
-        border: 1px solid var(--danger);
-        border-radius: 6px;
+        margin: 0 0 11px;
+        padding: 9px 10px;
+        border: 1px solid transparent;
+        border-radius: 13px;
+        background: var(--danger-soft);
         color: var(--danger);
         font-size: 11px;
-        line-height: 1.45;
+        line-height: 1.5;
         word-break: break-word;
       }
+
       .err-detail.shown {
         display: block;
       }
+
       .err-detail code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--control);
         color: inherit;
-        font-family: ui-monospace, "SF Mono", Menlo, monospace;
-        font-size: 11px;
+        font-family: var(--mono);
+        font-size: 10px;
       }
+
+      .err-detail b {
+        font-weight: 650;
+      }
+
       .err-detail .hint {
         display: block;
-        margin-top: 5px;
-        color: var(--muted);
-        font-size: 11px;
+        margin-top: 6px;
+        color: var(--secondary);
+        font-size: 10.5px;
+        line-height: 1.5;
       }
+
       .picker {
         display: grid;
-        gap: 6px;
-        margin-bottom: 10px;
+        gap: 8px;
+        margin-bottom: 11px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: var(--field);
       }
-      .picker[hidden] {
-        display: none;
-      }
+
       .picker-head {
         margin: 0;
-        color: var(--muted);
+        color: var(--secondary);
         font-size: 11px;
-        line-height: 1.4;
+        line-height: 1.45;
       }
+
       .picker-list {
         display: grid;
-        gap: 4px;
-        max-height: 170px;
+        gap: 5px;
+        max-height: 190px;
         overflow-y: auto;
         overscroll-behavior: contain;
+        padding-right: 2px;
       }
+
       .picker-item {
         display: flex;
         align-items: flex-start;
-        gap: 7px;
-        padding: 5px 6px;
+        gap: 8px;
+        padding: 7px 8px;
         border: 1px solid var(--border);
-        border-radius: 6px;
+        border-radius: 12px;
+        background: var(--control);
         cursor: pointer;
+        transition:
+          background 120ms ease,
+          border-color 120ms ease;
       }
+
       .picker-item:hover {
-        border-color: var(--muted);
+        border-color: var(--glass-border-strong);
+        background: var(--control-hover);
       }
+
+      .picker-item:has(input:checked) {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+
       .picker-item input {
         margin: 2px 0 0;
         flex: none;
         accent-color: var(--accent);
       }
+
       .picker-text {
         display: grid;
-        gap: 1px;
+        gap: 2px;
         min-width: 0;
       }
+
       .picker-name {
-        font-weight: 600;
-      }
-      .picker-sub {
-        color: var(--faint);
+        color: var(--text);
         font-size: 11px;
+        font-weight: 650;
+        line-height: 1.3;
+      }
+
+      .picker-sub {
+        color: var(--tertiary);
+        font-size: 10px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+
+      .picker .primary {
+        min-height: 36px;
+        font-size: 11px;
+      }
+
+      .foot {
+        margin-top: 11px;
+        padding-top: 9px;
+        border-top: 1px solid var(--border);
+        color: var(--tertiary);
+        font-size: 10px;
+        line-height: 1.4;
+        text-align: center;
+      }
+
+      @keyframes breathe {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :root {
+          --glass: #0b1326;
+          --glass-strong: #0b1326;
+          --glass-sheen: none;
+          --glass-border: rgba(255, 255, 255, 0.22);
+        }
+
+        @media (prefers-color-scheme: light) {
+          :root {
+            --glass: #ffffff;
+            --glass-strong: #ffffff;
+            --glass-border: rgba(18, 42, 86, 0.18);
+          }
+        }
+
+        .panel {
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+      }
+
+      @media (prefers-contrast: more) {
+        :root {
+          --secondary: #e2e9ff;
+          --tertiary: #c5d0ea;
+          --border: rgba(255, 255, 255, 0.4);
+          --glass-border: rgba(255, 255, 255, 0.4);
+        }
+
+        @media (prefers-color-scheme: light) {
+          :root {
+            --secondary: #24304a;
+            --tertiary: #36435f;
+            --border: rgba(18, 42, 86, 0.34);
+            --glass-border: rgba(18, 42, 86, 0.3);
+          }
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.001ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.001ms !important;
+        }
+      }
     </style>
   </head>
   <body>
-    <div class="head">
-      <h3><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v9m0 0l-3.4-3.4M12 13l3.4-3.4"/><path d="M5 19h14"/></svg></span>DM Grabber</h3>
-      <span
-        id="host-state"
-        class="host-state"
-        role="group"
-        aria-label="Host connection status"
-        aria-describedby="status"
-        title="Checking host connection"
-      >
-        <span id="host-dot" class="host-dot checking" aria-hidden="true"></span>
-        <span id="host-label">Checking…</span>
-      </span>
+    <div class="ambient" aria-hidden="true">
+      <span class="one"></span>
+      <span class="two"></span>
+      <span class="three"></span>
     </div>
-    <!-- The ellipsised line keeps its full text in `title` and is
-         focusable so keyboard/AT users can read it without hovering. -->
-    <p id="status" tabindex="0" title="Checking…">Checking…</p>
-    <div id="err-detail" class="err-detail"></div>
-    <!-- Shown instead of the grab button when the page holds
-         several distinct media assets: the user picks which one
-         goes to DM (an ad before the content is the classic case). -->
-    <div id="picker" class="picker" hidden>
-      <p class="picker-head">
-        Several media assets found on this page — pick one to
-        send to DM:
-      </p>
-      <div
-        id="picker-list"
-        class="picker-list"
-        role="radiogroup"
-        aria-label="Media assets on this page"
-      ></div>
-      <button id="picker-send" class="primary">
-        Send selected to DM
-      </button>
-      <div class="link-row">
-        <button id="picker-cancel">Cancel</button>
+
+    <main class="panel">
+      <header class="head">
+        <div class="brand">
+          <span class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3.5v11.5m0 0-4.3-4.3M12 15l4.3-4.3" />
+              <path d="M5 20.5h14" />
+            </svg>
+          </span>
+          <div class="brand-copy">
+            <h1>DM Grabber</h1>
+            <span class="brand-sub">Media capture for DM</span>
+          </div>
+        </div>
+        <span
+          id="host-state"
+          class="host-state"
+          role="group"
+          aria-label="Host connection status"
+          aria-describedby="status"
+          title="Checking host connection"
+        >
+          <span id="host-dot" class="host-dot checking" aria-hidden="true"></span>
+          <span id="host-label">Checking…</span>
+        </span>
+      </header>
+
+      <p id="status" tabindex="0" title="Checking…">Checking…</p>
+      <div id="err-detail" class="err-detail"></div>
+
+      <div id="picker" class="picker" hidden>
+        <p class="picker-head">
+          Several media assets found on this page. Pick one to send to DM:
+        </p>
+        <div
+          id="picker-list"
+          class="picker-list"
+          role="radiogroup"
+          aria-label="Media assets on this page"
+        ></div>
+        <button id="picker-send" class="primary" type="button">Send selected to DM</button>
+        <div class="link-row">
+          <button id="picker-cancel" type="button">Cancel</button>
+        </div>
       </div>
-    </div>
-    <button id="grab" class="primary">Grab page media</button>
-    <div class="link-row">
-      <button id="open">Re-check host</button>
-      <button id="test">Test host connection</button>
-    </div>
-    <div class="toggles">
-      <label class="opt">
-        <input type="checkbox" id="opt-click" />
-        <span>
-          Take over media link clicks
-          <span class="why">Clicks on .zip/.pdf/.mp4-style links go to DM.</span>
-        </span>
-      </label>
-      <label class="opt">
-        <input type="checkbox" id="opt-takeover" />
-        <span>
-          Take over all browser downloads
-          <span class="why">Also cancels downloads DM didn't receive a click for.</span>
-        </span>
-      </label>
-    </div>
+
+      <button id="grab" class="primary" type="button">Grab page media</button>
+      <div class="link-row">
+        <button id="open" type="button">Re-check host</button>
+        <button id="test" type="button">Test host connection</button>
+      </div>
+
+      <div class="toggles">
+        <label class="opt">
+          <input type="checkbox" id="opt-click" />
+          <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+          <span class="opt-copy">
+            <span class="opt-title">Take over media link clicks</span>
+            <span class="why">Links to .zip, .pdf, .mp4 and similar files go to DM.</span>
+          </span>
+        </label>
+        <label class="opt">
+          <input type="checkbox" id="opt-takeover" />
+          <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+          <span class="opt-copy">
+            <span class="opt-title">Take over all browser downloads</span>
+            <span class="why">Also routes downloads DM didn't see a click for.</span>
+          </span>
+        </label>
+      </div>
+
+      <div class="foot">Works with the DM desktop app. Nothing leaves the browser without your pick.</div>
+    </main>
+
     <script src="popup.js"></script>
   </body>
 </html>

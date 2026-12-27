@@ -24,11 +24,10 @@ A cross-platform, IDM-style download manager built with **Tauri 2 (Rust + WebVie
 |---|---|---|
 | **README.md** (this) | users & evaluators | what DM is, install, quick start, usage, releasing |
 | **[AGENTS.md](AGENTS.md)** | contributors & coding agents | exact commands, conventions, invariants, gotchas, verification |
-| **[docs/UI_DESIGN_PLAN.md](docs/UI_DESIGN_PLAN.md)** | UX work | visual system and information-architecture target |
 | **[CHANGELOG.md](CHANGELOG.md)** | everyone | version history and bug narratives |
 | **[TODO.md](TODO.md)** | contributors | roadmap by maturity tier |
 
-`AGENTS.md` owns the full documentation map, including the dated audit snapshots (`docs/CODE_REVIEW.md`, `docs/EXTENSION_AUDIT.md`, `docs/FIX_VERIFICATION.md`, `docs/bench/BENCHMARK_REPORT.md`) and the second-round UI review (`docs/UI_REVIEW_ROUND2.md`).
+`AGENTS.md` owns the full documentation map, including the dated audit snapshots (`docs/CODE_REVIEW.md`, `docs/EXTENSION_AUDIT.md`, `docs/FIX_VERIFICATION.md`, `docs/bench/BENCHMARK_REPORT.md`).
 
 Boundary rule: a fact has one canonical home — user-facing prose (features, install, usage, releasing) lives here; working-contract material (commands, invariants, gotchas) lives in AGENTS.md. Commands may appear in both, verbatim in AGENTS.md and narrative here.
 
@@ -54,7 +53,7 @@ Boundary rule: a fact has one canonical home — user-facing prose (features, in
    │   • commands.rs → DownloadManager            │
    │   • events.rs   → "download-event" channel   │
    │   • native-host listener → `Captured` event  │
-   │     → CaptureDialog (confirm) → add_download │
+   │     → CaptureSheet (confirm) → add_download  │
    │   • tray.rs     → system tray (best-effort)  │
    └──────────────────────┬───────────────────────┘
                           │ uses
@@ -187,7 +186,7 @@ Long version: [`browser-extension/INSTALL.md`](browser-extension/INSTALL.md). In
 ```
 DM/
 ├── AGENTS.md                  ← contributor/agent working guide
-├── docs/                      ← UI design plan, review & audit reports, UI screenshots
+├── docs/                      ← code/extension audit snapshots and benchmark reports
 ├── Cargo.toml                 ← Cargo workspace (unifies target/)
 ├── package.json               ← Svelte + Vite frontend
 ├── src/                       ← Svelte frontend (App.svelte, lib/{api,types,stores,…})
@@ -202,7 +201,7 @@ DM/
 ## Contributing
 
 1. Read [`AGENTS.md`](AGENTS.md) — conventions, invariants, and the exact verification commands.
-2. UX work: read [`docs/UI_DESIGN_PLAN.md`](docs/UI_DESIGN_PLAN.md) first.
+2. UX work: start with [`src/app.css`](src/app.css) and the component you're changing; keep both themes and the reduced-motion / reduced-transparency / increased-contrast branches intact.
 3. Engine changes: extend the integration tests in `crates/engine/tests/` and mirror any new field end-to-end (Rust model → storage → Tauri events → TS types → UI).
 4. Before pushing: `npm run check` (0 errors / 0 warnings), `cargo test -p dm-engine`, and — for extension changes — `node --test browser-extension/test/*.test.mjs`.
 

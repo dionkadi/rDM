@@ -1,24 +1,13 @@
-// Shared visibility store for the per-download `AuthDialog`.
+// Shared visibility store for the per-download AuthSheet.
 //
-// The dialog is a singleton rendered once at the App level
-// (`App.svelte` mounts it alongside the rest of the dialog
-// stack). The `DownloadRow`'s dropdown menu dispatches an
-// `auth` action which calls `authTarget.set({ id, download })`
-// to open the dialog against a specific download; the dialog
-// itself listens to `$authTarget` and renders / closes
-// accordingly.
-//
-// This store lives in a separate module (rather than as a
-// named `export const` inside `AuthDialog.svelte`'s `<script>`
-// block) because Svelte's TypeScript surface only re-exports
-// the component's default export — a named `export const`
-// inside a `<script>` is not reachable through
-// `import { authTarget } from "./AuthDialog.svelte"`. The
-// standard Svelte workaround is a sibling `.ts` module.
+// The sheet is a singleton rendered at the App level. A DownloadCard action
+// sets the store to the selected row; the sheet listens to it and closes by
+// setting it back to null. Auth data is applied through the Tauri command
+// surface and stays in memory for the session.
 import { writable } from "svelte/store";
 import type { Download } from "../types";
 
-/** The dialog's target — null when closed. */
-export type AuthDialogTarget = { id: string; download: Download } | null;
+/** The sheet's target — null when closed. */
+export type AuthSheetTarget = { id: string; download: Download } | null;
 
-export const authTarget = writable<AuthDialogTarget>(null);
+export const authTarget = writable<AuthSheetTarget>(null);
