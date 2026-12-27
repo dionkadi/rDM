@@ -179,10 +179,10 @@ pub enum MediaPlan {
         /// Second stream.
         second: String,
     },
-    /// A manifest. An HLS playlist is expanded by the engine's HLS path
-    /// (`hls.rs` + `task::run_hls_download`): its segments are fetched
-    /// and concatenated. A DASH `.mpd` is still downloaded as the
-    /// manifest file itself, which is why this variant exists.
+    /// A manifest. HLS (`.m3u8` → `hls.rs` + `task::run_hls_download`)
+    /// and DASH (`.mpd` → `dash.rs` + `task::run_dash_download`) are
+    /// both expanded by the engine: their segments are fetched,
+    /// concatenated, and merged into one playable file.
     Manifest { url: String },
 }
 
@@ -236,10 +236,8 @@ fn same_origin_and_dir(a: &str, b: &str) -> bool {
 /// Preference order, and why:
 ///
 /// 1. **A manifest** wins when present, because it is the only URL that
-///    describes the *whole* video. For an HLS playlist that is literal:
-///    the engine expands it into segments and remuxes the result. For a
-///    DASH `.mpd` DM still downloads the manifest file itself, and the
-///    caller says so.
+///    describes the *whole* video: HLS and DASH are both expanded by
+///    the engine into segments and merged into one playable file.
 /// 2. **One video + one audio** of known kinds: an unambiguous pair.
 /// 3. **Two DASH streams** (`.m4s`) from the same directory: the
 ///    bilibili case. The two are very likely the video and audio halves
@@ -417,7 +415,7 @@ pub async fn probe_stream_counts(path: &Path) -> Option<(usize, usize)> {
             "-show_entries",
             "stream=codec_type",
             "-of",
-            "csv=p=0",
+            "json",
         ])
         .arg(path)
         .stdin(Stdio::null())
@@ -427,13 +425,19 @@ pub async fn probe_stream_counts(path: &Path) -> Option<(usize, usize)> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    // JSON, not CSV: ffprobe's CSV output appends extra fields for a
+    // stream that carries side data (a trailing comma then breaks an
+    // exact `"video"` match), and for transport streams it prints the
+    // streams inside `programs` a second time. The top-level `streams`
+    // array is exactly what we want in both cases.
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let streams = value.get("streams")?.as_array()?;
     let mut video = 0;
     let mut audio = 0;
-    for line in text.lines() {
-        match line.trim() {
-            "video" => video += 1,
-            "audio" => audio += 1,
+    for stream in streams {
+        match stream.get("codec_type").and_then(|v| v.as_str()) {
+            Some("video") => video += 1,
+            Some("audio") => audio += 1,
             _ => {}
         }
     }
@@ -592,6 +596,48 @@ pub async fn remux(
         }
     }
     Err(last_error.unwrap_or(MergeError::FfmpegMissing))
+}
+
+/// Merge two streams into an explicit output path.
+///
+/// Same validated `ffmpeg -c copy` as [`remux`] (the output must have
+/// at least one video and one audio stream when ffprobe can check), but
+/// the caller chooses the filename and container. The manifest
+/// downloaders use this to write the merged file under the row's
+/// `save_path` instead of a name derived from their temporary parts.
+/// A failed attempt removes its own partial output.
+pub async fn remux_to(
+    first: &Path,
+    second: &Path,
+    out: &Path,
+    meta: Option<&OutputMeta>,
+) -> Result<MergeOutcome, MergeError> {
+    if !ffmpeg().await.available() {
+        return Err(MergeError::FfmpegMissing);
+    }
+    let container = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_ascii_lowercase();
+    match run_ffmpeg(first, second, out, &container, meta).await {
+        Ok(streams) => {
+            let bytes = tokio::fs::metadata(out)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            Ok(MergeOutcome {
+                output_path: out.to_string_lossy().to_string(),
+                bytes,
+                streams,
+                container,
+            })
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(out).await;
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]

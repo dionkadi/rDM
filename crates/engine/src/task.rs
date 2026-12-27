@@ -245,8 +245,19 @@ pub async fn run_download(ctx: Arc<RunContext>, state: Arc<TaskState>) {
     // An HLS download is a playlist, not a file, so the probe/chunk
     // pipeline below does not apply: fetch the manifest, walk its
     // segments, concatenate. Same slot, same limiter, same events.
-    if state.download.lock().unwrap().media == Some(MediaKind::Hls) {
+    let media_kind = state.download.lock().unwrap().media;
+    if media_kind == Some(MediaKind::Hls) {
         run_hls_download(
+            ctx.clone(),
+            state.clone(),
+            effective_proxy.clone(),
+            id.clone(),
+        )
+        .await;
+        return;
+    }
+    if media_kind == Some(MediaKind::Dash) {
+        run_dash_download(
             ctx.clone(),
             state.clone(),
             effective_proxy.clone(),
@@ -661,14 +672,16 @@ pub async fn run_download(ctx: Arc<RunContext>, state: Arc<TaskState>) {
     }
 }
 
-// ─── HLS ────────────────────────────────────────────────────────
+// ─── HLS / DASH ─────────────────────────────────────────────────
 //
-// A `.m3u8` grab used to download the playlist itself — a few hundred
-// bytes of text saved under the user's filename. The playlist is a
-// table of contents, so the download only becomes media once the
-// segments are fetched in order and concatenated. Everything below
-// does that with the same client, limiter, pause/cancel flags and event
-// stream as the chunk path; the parsing lives in `hls.rs`.
+// A `.m3u8` / `.mpd` grab used to download the manifest itself — a few
+// hundred bytes of text saved under the user's filename. A manifest is
+// a table of contents, so the download only becomes media once the
+// segments are fetched in order and concatenated (and, for a DASH
+// video+audio pair or an HLS master with a separate audio rendition,
+// muxed with ffmpeg). Everything below does that with the same client,
+// limiter, pause/cancel flags and event stream as the chunk path; the
+// parsing lives in `hls.rs` and `dash.rs`.
 
 /// Backoff between segment attempts. Three retries is what "a 404 on a
 /// CDN edge that has the segment one node over" needs, without turning
@@ -704,18 +717,27 @@ fn hls_sidecar(part: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
+/// Append a literal suffix to a path (used for the per-stream temp
+/// files of a two-track manifest download).
+fn with_suffix(path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    std::path::PathBuf::from(name)
+}
+
 /// A sidecar may only be trusted for the exact playlist it describes:
 /// same URL, same first segment, same length. A re-encoded or edited
 /// playlist must restart instead of splicing two edits together.
 fn hls_resume_matches(
     progress: &HlsProgress,
     url: &str,
-    media: &crate::hls::MediaPlaylist,
+    first: &str,
+    count: usize,
 ) -> bool {
     progress.url == url
-        && progress.first == media.segments[0].uri
-        && progress.count == media.segments.len()
-        && progress.next <= media.segments.len()
+        && progress.first == first
+        && progress.count == count
+        && progress.next <= count
 }
 
 fn hls_request(
@@ -1128,116 +1150,52 @@ async fn hls_remux_to_mp4(ts: &Path) -> Result<std::path::PathBuf, String> {
     Err("ffmpeg could not remux the stream to MP4".into())
 }
 
-/// Download an HLS playlist by concatenating its segments.
-///
-/// Runs on the same slot the caller already acquired. Output is a single
-/// `.ts` (or `.mp4` for fMP4 playlists); when ffmpeg is available the TS
-/// is remuxed to MP4 and the row is retargeted to it, with the TS kept
-/// as the source (same contract as the DASH pair merge).
-async fn run_hls_download(
-    ctx: Arc<RunContext>,
-    state: Arc<TaskState>,
-    proxy: Option<String>,
-    id: String,
-) {
-    let control = Arc::clone(&state.control);
-    let (url, headers, auth, per_download_limit) = {
-        let d = state.download.lock().unwrap();
-        (
-            d.url.clone(),
-            d.headers.clone(),
-            d.auth.clone(),
-            d.speed_limit.unwrap_or(0),
-        )
-    };
-    let client = build_client(proxy.as_deref());
-    // Same shared-global-bucket semantics as the plain path (see run_download).
-    let limiter = Arc::new(CombinedLimiter::from_shared(
-        ctx.global_limiter.global_bucket(),
-        per_download_limit,
-    ));
+/// Result of one segment stream (HLS playlist or one DASH track).
+enum StreamError {
+    Canceled,
+    Fatal(String),
+}
 
-    // ---- 1. Read the playlist (following one master hop) ----
-    let text = match hls_fetch_text(&client, &url, &headers, auth.as_ref()).await {
-        Ok(text) => text,
-        Err(e) => return hls_fail(&ctx, &state, &id, e),
-    };
-    let base = match url::Url::parse(&url) {
-        Ok(base) => base,
-        Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid playlist URL: {e}")),
-    };
-    let mut playlist = match crate::hls::parse(&text, &base) {
-        Ok(playlist) => playlist,
-        Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
-    };
-    if let crate::hls::Playlist::Master {
-        variants,
-        separate_audio,
-    } = &playlist
-    {
-        if *separate_audio {
-            return hls_fail(
-                &ctx,
-                &state,
-                &id,
-                "this HLS master keeps audio in a separate rendition; DM cannot merge \
-                 the two yet, so downloading the video variant alone would give a silent file"
-                    .into(),
-            );
-        }
-        let Some(best) = crate::hls::best_variant(variants) else {
-            return hls_fail(&ctx, &state, &id, "the playlist lists no variants".into());
-        };
-        let variant_url = best.uri.clone();
-        let variant_text = match hls_fetch_text(&client, &variant_url, &headers, auth.as_ref()).await {
-            Ok(text) => text,
-            Err(e) => return hls_fail(&ctx, &state, &id, e),
-        };
-        let variant_base = match url::Url::parse(&variant_url) {
-            Ok(base) => base,
-            Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid variant URL: {e}")),
-        };
-        playlist = match crate::hls::parse(&variant_text, &variant_base) {
-            Ok(playlist) => playlist,
-            Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
-        };
-    }
+/// Validated HLS media playlist plus the per-segment AES-128 material
+/// resolved ahead of time (a missing key or malformed IV is a property
+/// of the playlist, not of an attempt).
+struct PreparedMedia {
+    media: crate::hls::MediaPlaylist,
+    cryptos: Vec<Option<([u8; 16], [u8; 16])>>,
+}
+
+/// Parse + validate one HLS media playlist and fetch its keys.
+async fn hls_prepare_media(
+    client: &reqwest::Client,
+    playlist_url: &str,
+    text: &str,
+    headers: &BTreeMap<String, String>,
+    auth: Option<&AuthSpec>,
+) -> Result<PreparedMedia, String> {
+    let base = url::Url::parse(playlist_url)
+        .map_err(|e| format!("invalid playlist URL: {e}"))?;
+    let playlist = crate::hls::parse(text, &base).map_err(|e| e.to_string())?;
     let crate::hls::Playlist::Media(media) = playlist else {
-        return hls_fail(
-            &ctx,
-            &state,
-            &id,
+        return Err(
             "the playlist points at another playlist; nested masters are not supported".into(),
         );
     };
     if !media.ended {
-        return hls_fail(
-            &ctx,
-            &state,
-            &id,
+        return Err(
             "this is a live HLS playlist (no #EXT-X-ENDLIST): there is no finished file \
              to download, only an endless stream"
                 .into(),
         );
     }
     if let Some(method) = media.unsupported_key_method() {
-        return hls_fail(
-            &ctx,
-            &state,
-            &id,
-            format!(
-                "this HLS stream uses {method} encryption; DM only decrypts AES-128 \
-                 (and clear) segments — writing the ciphertext as media would produce a \
-                 corrupt file"
-            ),
-        );
+        return Err(format!(
+            "this HLS stream uses {method} encryption; DM only decrypts AES-128 \
+             (and clear) segments — writing the ciphertext as media would produce a \
+             corrupt file"
+        ));
     }
-
     if media.init_encrypted {
-        return hls_fail(
-            &ctx,
-            &state,
-            &id,
+        return Err(
             "the fMP4 init section of this playlist is encrypted (#EXT-X-KEY before \
              #EXT-X-MAP); DM cannot decrypt it, and a ciphertext init makes the whole \
              file unplayable"
@@ -1245,73 +1203,122 @@ async fn run_hls_download(
         );
     }
 
-    // ---- 2. AES-128 keys (one fetch per key URI) ----
     let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
     for segment in &media.segments {
         let Some(key) = segment.key.as_ref() else {
             continue;
         };
         let Some(uri) = key.uri.as_deref() else {
-            return hls_fail(
-                &ctx,
-                &state,
-                &id,
-                "an AES-128 segment has no key URI in the playlist".into(),
-            );
+            return Err("an AES-128 segment has no key URI in the playlist".into());
         };
         if keys.contains_key(uri) {
             continue;
         }
-        match hls_fetch_key(&client, uri, &headers, auth.as_ref()).await {
+        match hls_fetch_key(client, uri, headers, auth).await {
             Ok(bytes) => {
                 keys.insert(uri.to_string(), bytes);
             }
-            Err(e) => {
-                return hls_fail(
-                    &ctx,
-                    &state,
-                    &id,
-                    format!("could not fetch the AES-128 key {uri}: {e}"),
-                )
-            }
+            Err(e) => return Err(format!("could not fetch the AES-128 key {uri}: {e}")),
         }
     }
 
-    // ---- 3. Output naming + resume point ----
-    // fMP4 playlists (`#EXT-X-MAP`) concatenate into a valid MP4; TS
-    // playlists stay `.ts` until the optional remux.
-    let container = if media.init.is_some() { "mp4" } else { "ts" };
-    {
-        let mut d = state.download.lock().unwrap();
-        d.retarget_extension(container);
+    let mut cryptos = Vec::with_capacity(media.segments.len());
+    for segment in &media.segments {
+        let crypto = match segment.key.as_ref() {
+            None => None,
+            Some(key) => {
+                let Some(uri) = key.uri.as_deref() else {
+                    return Err("an AES-128 segment has no key URI in the playlist".into());
+                };
+                let Some(bytes) = keys.get(uri).copied() else {
+                    return Err(format!("the AES-128 key {uri} was not fetched"));
+                };
+                Some((bytes, hls_iv(key, segment.sequence)?))
+            }
+        };
+        cryptos.push(crypto);
     }
-    let (save_path, part_path) = {
-        let d = state.download.lock().unwrap();
-        (d.save_path.clone(), d.part_path())
-    };
-    let sidecar = hls_sidecar(&part_path);
+    Ok(PreparedMedia { media, cryptos })
+}
 
-    let resume = match tokio::fs::read(&sidecar).await {
+/// One stream to download into one file: an HLS media playlist, or one
+/// DASH representation.
+struct StreamJob {
+    /// Human label used in error messages ("stream", "video", "audio").
+    label: &'static str,
+    /// Fingerprint written to the resume sidecar.
+    fingerprint: String,
+    segments: Vec<crate::hls::Segment>,
+    cryptos: Vec<Option<([u8; 16], [u8; 16])>>,
+    /// Initialization section: `(uri, byte range)`.
+    init: Option<(String, Option<(u64, u64)>)>,
+    part_path: std::path::PathBuf,
+    sidecar: std::path::PathBuf,
+}
+
+/// Progress state shared by every stream of one download. A manifest
+/// with two tracks shows the sum of both in `segment_progress`.
+struct ProgressBase {
+    total_segments: usize,
+    done: usize,
+    bytes: u64,
+    media_done: f64,
+    media_total: f64,
+}
+
+/// Fetch the segments of one stream into its `.part` file, in order,
+/// resuming from the sidecar when it still describes the same playlist.
+///
+/// Segments are fetched `concurrency` at a time and written in playlist
+/// order: `buffered` polls every in-flight fetch and yields their
+/// results *in order*, so the writer only ever appends and the file
+/// stays a valid prefix of the output — which is exactly what the
+/// resume sidecar claims it is.
+#[allow(clippy::too_many_arguments)]
+async fn download_stream(
+    ctx: &Arc<RunContext>,
+    state: &Arc<TaskState>,
+    id: &str,
+    client: &reqwest::Client,
+    headers: &BTreeMap<String, String>,
+    auth: Option<&AuthSpec>,
+    limiter: &Arc<CombinedLimiter>,
+    control: &SharedControl,
+    live: &Arc<AtomicU64>,
+    job: &StreamJob,
+    progress: &mut ProgressBase,
+) -> Result<(), StreamError> {
+    let base_done = progress.done;
+    let base_bytes = progress.bytes;
+    let base_media = progress.media_done;
+    let total = progress.total_segments;
+
+    // ---- resume point ----
+    let resume = match tokio::fs::read(&job.sidecar).await {
         Ok(raw) => serde_json::from_slice::<HlsProgress>(&raw)
             .ok()
-            .filter(|p| hls_resume_matches(p, &url, &media)),
+            .filter(|p| {
+                hls_resume_matches(
+                    p,
+                    &job.fingerprint,
+                    &job.segments[0].uri,
+                    job.segments.len(),
+                )
+            }),
         Err(_) => None,
     };
-
     let mut file = match tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
-        .open(&part_path)
+        .open(&job.part_path)
         .await
     {
         Ok(file) => file,
         Err(e) => {
-            return hls_fail(
-                &ctx,
-                &state,
-                &id,
-                format!("could not create {}: {e}", part_path.display()),
-            )
+            return Err(StreamError::Fatal(format!(
+                "could not create {}: {e}",
+                job.part_path.display()
+            )))
         }
     };
     let (start_index, downloaded) = match &resume {
@@ -1324,26 +1331,30 @@ async fn run_hls_download(
     let on_disk = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let (start_index, mut downloaded) = if downloaded > on_disk {
         log::warn!(
-            "hls resume discarded id={id}: sidecar claims {downloaded} B, file holds {on_disk} B"
+            "{} resume discarded id={id}: sidecar claims {downloaded} B, file holds {on_disk} B",
+            job.label
         );
         (0, 0u64)
     } else {
         (start_index, downloaded)
     };
     if let Err(e) = file.set_len(downloaded).await {
-        return hls_fail(&ctx, &state, &id, format!("could not prepare the output: {e}"));
+        return Err(StreamError::Fatal(format!(
+            "could not prepare the output: {e}"
+        )));
     }
     if let Err(e) = file.seek(SeekFrom::End(0)).await {
-        return hls_fail(&ctx, &state, &id, format!("could not seek the output: {e}"));
+        return Err(StreamError::Fatal(format!("could not seek the output: {e}")));
     }
     if start_index > 0 {
         log::info!(
-            "hls resume id={id} segment={start_index}/{} bytes={downloaded}",
-            media.segments.len()
+            "{} resume id={id} segment={start_index}/{} bytes={downloaded}",
+            job.label,
+            job.segments.len()
         );
     }
 
-    let remaining = media.segments.len().saturating_sub(start_index);
+    let remaining = job.segments.len().saturating_sub(start_index);
     let concurrency = ctx
         .max_connections
         .clamp(1, HLS_MAX_PARALLEL)
@@ -1351,100 +1362,52 @@ async fn run_hls_download(
 
     // The playlist is understood and the output file is open: from the
     // user's point of view the download is running now, not connecting.
-    // The previous code never left `Connecting` for the whole transfer —
-    // `run_download` sets it before dispatching here and returns before
-    // its own `Downloading` transition, and only the finalize path ever
-    // touched the status again.
-    //
     // The segment map is published in the same transition so the row
-    // shows "12 / 264 · 8 in flight" from the first frame instead of
-    // claiming there is no structure at all.
+    // shows "12 / 264 · 8 in flight" from the first frame.
     {
         let mut d = state.download.lock().unwrap();
         d.status = DownloadStatus::Downloading;
+        progress.done = base_done + start_index;
         d.segment_progress = Some(SegmentProgress {
-            total: media.segments.len(),
-            done: start_index,
+            total,
+            done: progress.done,
             active: concurrency.min(remaining),
         });
         ctx.emit(DownloadEvent::StatusChanged(d.clone()));
         let _ = ctx.storage.save_download(&d);
     }
 
-    // ---- 4. Init section, then segments ----
-    //
-    // Segments are fetched `concurrency` at a time and written in
-    // playlist order: `buffered` polls every in-flight fetch and yields
-    // their results *in order*, so the writer only ever appends and the
-    // `.part` stays a valid prefix of the output — which is exactly what
-    // the resume sidecar claims it is.
+    // ---- init section, then segments ----
     //
     // `live` counts bytes that in-flight fetches have received but that
     // are not on disk yet. `downloaded + live` is the honest progress
-    // number; reporting only `downloaded` (the previous behaviour) made
-    // the row advance in whole-segment jumps and the throughput read
-    // 0 B/s in between.
-    let live = Arc::new(AtomicU64::new(0));
-
-    // The init segment is part of the file, and only valid at offset 0.
+    // number; reporting only `downloaded` made the row advance in
+    // whole-segment jumps and the throughput read 0 B/s in between.
     if start_index == 0 {
-        if let Some(init) = media.init.clone() {
+        if let Some((uri, range)) = job.init.clone() {
             match hls_fetch_segment(
-                &client, &init, None, None, &headers, auth.as_ref(), &limiter, &control, &live,
+                client, &uri, range, None, headers, auth, limiter, control, live,
             )
             .await
             {
                 Ok(bytes) => {
                     if let Err(e) = file.write_all(&bytes).await {
-                        return hls_fail(
-                            &ctx,
-                            &state,
-                            &id,
-                            format!("could not write the file: {e}"),
-                        );
+                        return Err(StreamError::Fatal(format!(
+                            "could not write the file: {e}"
+                        )));
                     }
                     downloaded += bytes.len() as u64;
                     live.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
                 }
-                Err(SegmentError::Canceled) => return hls_canceled(&ctx, &state, &id),
+                Err(SegmentError::Canceled) => return Err(StreamError::Canceled),
                 Err(SegmentError::Fatal(e)) | Err(SegmentError::Retry(e)) => {
-                    return hls_fail(&ctx, &state, &id, format!("the init segment failed: {e}"))
+                    return Err(StreamError::Fatal(format!(
+                        "{}: the init segment failed: {e}",
+                        job.label
+                    )))
                 }
             }
         }
-    }
-
-    // Resolve every segment's key material up front: a missing key or a
-    // malformed IV is a property of the playlist, not of an attempt, so
-    // it must fail before any segment work is queued.
-    let mut cryptos: Vec<Option<([u8; 16], [u8; 16])>> = Vec::with_capacity(media.segments.len());
-    for segment in &media.segments {
-        let crypto = match segment.key.as_ref() {
-            None => None,
-            Some(key) => {
-                let Some(uri) = key.uri.as_deref() else {
-                    return hls_fail(
-                        &ctx,
-                        &state,
-                        &id,
-                        "an AES-128 segment has no key URI in the playlist".into(),
-                    );
-                };
-                let Some(bytes) = keys.get(uri).copied() else {
-                    return hls_fail(
-                        &ctx,
-                        &state,
-                        &id,
-                        format!("the AES-128 key {uri} was not fetched"),
-                    );
-                };
-                match hls_iv(key, segment.sequence) {
-                    Ok(iv) => Some((bytes, iv)),
-                    Err(e) => return hls_fail(&ctx, &state, &id, e),
-                }
-            }
-        };
-        cryptos.push(crypto);
     }
 
     // One future per pending segment. Built in a plain loop rather than
@@ -1452,17 +1415,17 @@ async fn run_hls_download(
     // the `&Segment` lifetime, which Rust infers as "not general
     // enough" once the future also borrows the client.
     let mut jobs = Vec::with_capacity(remaining);
-    for (index, segment) in media.segments.iter().enumerate().skip(start_index) {
+    for (index, segment) in job.segments.iter().enumerate().skip(start_index) {
         // Bind the shared borrows *outside* the `async move` so each
         // future holds references instead of trying to move the client
         // out of the enclosing scope.
-        let crypto = cryptos[index];
-        let live = Arc::clone(&live);
-        let client = &client;
-        let headers = &headers;
-        let auth = auth.as_ref();
+        let crypto = job.cryptos[index];
+        let live = Arc::clone(live);
+        let client = client;
+        let headers = headers;
+        let auth = auth;
         let limiter = limiter.as_ref();
-        let control = &control;
+        let control = control;
         jobs.push(async move {
             let outcome = if control.wait_while_paused().await {
                 Err(SegmentError::Canceled)
@@ -1485,7 +1448,7 @@ async fn run_hls_download(
     }
     let mut results = futures_util::stream::iter(jobs).buffered(concurrency);
 
-    let mut media_done: f64 = media
+    let mut media_done: f64 = job
         .segments
         .iter()
         .take(start_index)
@@ -1504,88 +1467,79 @@ async fn run_hls_download(
                 let Some((index, outcome)) = next else { break };
                 let bytes = match outcome {
                     Ok(bytes) => bytes,
-                    Err(SegmentError::Canceled) => return hls_canceled(&ctx, &state, &id),
+                    Err(SegmentError::Canceled) => return Err(StreamError::Canceled),
                     Err(SegmentError::Fatal(e)) => {
-                        return hls_fail(
-                            &ctx,
-                            &state,
-                            &id,
-                            format!("segment {} failed: {e}", index + 1),
-                        )
+                        return Err(StreamError::Fatal(format!(
+                            "{}: segment {} failed: {e}",
+                            job.label,
+                            index + 1
+                        )))
                     }
                     Err(SegmentError::Retry(e)) => {
-                        return hls_fail(
-                            &ctx,
-                            &state,
-                            &id,
-                            format!(
-                                "segment {} of {} failed: {e}",
-                                index + 1,
-                                media.segments.len()
-                            ),
-                        )
+                        return Err(StreamError::Fatal(format!(
+                            "{}: segment {} of {} failed: {e}",
+                            job.label,
+                            index + 1,
+                            job.segments.len()
+                        )))
                     }
                 };
                 if control.is_canceled() {
-                    return hls_canceled(&ctx, &state, &id);
+                    return Err(StreamError::Canceled);
                 }
                 if let Err(e) = file.write_all(&bytes).await {
-                    return hls_fail(
-                        &ctx,
-                        &state,
-                        &id,
-                        format!("could not write the file: {e}"),
-                    );
+                    return Err(StreamError::Fatal(format!(
+                        "could not write the file: {e}"
+                    )));
                 }
                 live.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
                 downloaded += bytes.len() as u64;
-                media_done += media.segments[index].duration;
+                media_done += job.segments[index].duration;
+                progress.done = base_done + index + 1;
 
-                let estimate = if media.duration > 0.0 && media_done > 0.0 {
-                    // Bytes-per-second of media so far × total duration.
-                    // The row shows a real percentage instead of
-                    // "unknown total"; it is corrected on completion.
-                    let est = (downloaded as f64 / media_done) * media.duration;
-                    Some(est.max(downloaded as f64) as u64)
-                } else {
-                    None
-                };
                 let snapshot = {
                     let mut d = state.download.lock().unwrap();
-                    d.downloaded = downloaded + live.load(Ordering::Relaxed);
-                    if let Some(total) = estimate {
-                        d.total_size = Some(total);
+                    let live_bytes = live.load(Ordering::Relaxed);
+                    d.downloaded = base_bytes + downloaded + live_bytes;
+                    let media_so_far = base_media + media_done;
+                    if progress.media_total > 0.0 && media_so_far > 0.0 {
+                        // Bytes-per-second of media so far × total
+                        // duration. The row shows a real percentage
+                        // instead of "unknown total"; it is corrected on
+                        // completion.
+                        let est = (d.downloaded as f64 / media_so_far) * progress.media_total;
+                        d.total_size = Some(est.max(d.downloaded as f64) as u64);
                     }
                     // `done` counts what is *in the file*; the fetches
                     // still in flight are the next `active` ones, which
                     // is what `buffered` guarantees once the queue is
                     // saturated.
                     d.segment_progress = Some(SegmentProgress {
-                        total: media.segments.len(),
-                        done: index + 1,
+                        total,
+                        done: progress.done,
                         active: concurrency
-                            .min(media.segments.len().saturating_sub(index + 1)),
+                            .min(job.segments.len().saturating_sub(index + 1)),
                     });
                     d.clone()
                 };
                 ctx.emit(DownloadEvent::Progress(snapshot.clone()));
                 let _ = ctx.storage.save_download(&snapshot);
 
-                let progress = HlsProgress {
-                    url: url.clone(),
-                    first: media.segments[0].uri.clone(),
-                    count: media.segments.len(),
+                let sidecar = HlsProgress {
+                    url: job.fingerprint.clone(),
+                    first: job.segments[0].uri.clone(),
+                    count: job.segments.len(),
                     next: index + 1,
                     bytes: downloaded,
                 };
-                if let Ok(json) = serde_json::to_vec(&progress) {
-                    let _ = tokio::fs::write(&sidecar, json).await;
+                if let Ok(json) = serde_json::to_vec(&sidecar) {
+                    let _ = tokio::fs::write(&job.sidecar, json).await;
                 }
             }
             _ = ticker.tick() => {
                 let snapshot = {
                     let mut d = state.download.lock().unwrap();
-                    d.downloaded = downloaded + live.load(Ordering::Relaxed);
+                    d.downloaded = base_bytes + downloaded + live.load(Ordering::Relaxed);
                     d.clone()
                 };
                 ctx.emit(DownloadEvent::Progress(snapshot));
@@ -1594,98 +1548,558 @@ async fn run_hls_download(
     }
 
     if let Err(e) = file.flush().await {
-        return hls_fail(&ctx, &state, &id, format!("could not flush the output: {e}"));
+        return Err(StreamError::Fatal(format!(
+            "could not flush the output: {e}"
+        )));
     }
     drop(file);
+    progress.done = base_done + job.segments.len();
+    progress.bytes = base_bytes + downloaded;
+    progress.media_done = base_media
+        + job
+            .segments
+            .iter()
+            .map(|s| s.duration)
+            .sum::<f64>();
+    Ok(())
+}
 
-    // ---- 5. Finalize ----
+/// Mark a manifest download completed with the file that actually
+/// landed on disk (the remuxed/merged output when there was one).
+fn complete_media_download(
+    ctx: &RunContext,
+    state: &TaskState,
+    id: &str,
+    final_path: &Path,
+    size: u64,
+) {
+    let mut d = state.download.lock().unwrap();
+    d.save_path = final_path.to_path_buf();
+    if let Some(name) = final_path.file_name().and_then(|n| n.to_str()) {
+        d.filename = name.to_string();
+    }
+    d.downloaded = size;
+    d.total_size = Some(size);
+    d.chunks = vec![ChunkState {
+        index: 0,
+        start: 0,
+        end: size.saturating_sub(1),
+        downloaded: size,
+    }];
+    if let Some(sp) = d.segment_progress.as_mut() {
+        sp.done = sp.total;
+        sp.active = 0;
+    }
+    d.can_resume = false;
+    d.status = DownloadStatus::Completed;
+    d.finished_at = Some(chrono::Utc::now());
+    d.error = None;
+    let _ = ctx.storage.save_download(&d);
+    let _ = ctx.storage.add_history(
+        Some(id),
+        &d.url,
+        &d.filename,
+        d.total_size,
+        &d.finished_at.unwrap().to_rfc3339(),
+        d.category.as_deref(),
+        None,
+    );
+    ctx.emit(DownloadEvent::Completed(d.clone()));
+    drop(d);
+    ctx.scheduler.release_download_state(id);
+}
+
+/// Mux a video track and an audio track into `save_path` (falling back
+/// to `.mkv` when the codecs do not fit MP4). The inputs are left in
+/// place on failure so the next attempt can resume from them.
+async fn merge_audio_video(
+    video: &Path,
+    audio: &Path,
+    save_path: &Path,
+) -> Result<(std::path::PathBuf, u64), String> {
+    let mut candidates = vec![save_path.to_path_buf()];
+    let mkv = save_path.with_extension("mkv");
+    if mkv != save_path {
+        candidates.push(mkv);
+    }
+    let mut last_error = String::new();
+    for out in candidates {
+        match crate::media::remux_to(video, audio, &out, None).await {
+            Ok(outcome) => {
+                return Ok((std::path::PathBuf::from(outcome.output_path), outcome.bytes))
+            }
+            Err(e) => last_error = e.to_string(),
+        }
+    }
+    Err(format!(
+        "could not mux the video and audio tracks: {last_error}"
+    ))
+}
+
+/// Download an HLS playlist by concatenating its segments.
+///
+/// Runs on the same slot the caller already acquired. A single-stream
+/// playlist outputs a `.ts` (or `.mp4` for fMP4); when ffmpeg is
+/// available the TS is remuxed to MP4 and the row is retargeted to it,
+/// with the TS kept as the source. A master with a separate audio
+/// rendition downloads both playlists and muxes them into one MP4.
+async fn run_hls_download(
+    ctx: Arc<RunContext>,
+    state: Arc<TaskState>,
+    proxy: Option<String>,
+    id: String,
+) {
+    let control = Arc::clone(&state.control);
+    let (url, headers, auth, per_download_limit) = {
+        let d = state.download.lock().unwrap();
+        (
+            d.url.clone(),
+            d.headers.clone(),
+            d.auth.clone(),
+            d.speed_limit.unwrap_or(0),
+        )
+    };
+    let client = build_client(proxy.as_deref());
+    // Same shared-global-bucket semantics as the plain path (see run_download).
+    let limiter = Arc::new(CombinedLimiter::from_shared(
+        ctx.global_limiter.global_bucket(),
+        per_download_limit,
+    ));
+    let live = Arc::new(AtomicU64::new(0));
+
+    // ---- 1. Read the playlist (following one master hop) ----
+    let text = match hls_fetch_text(&client, &url, &headers, auth.as_ref()).await {
+        Ok(text) => text,
+        Err(e) => return hls_fail(&ctx, &state, &id, e),
+    };
+    let base = match url::Url::parse(&url) {
+        Ok(base) => base,
+        Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid playlist URL: {e}")),
+    };
+    let playlist = match crate::hls::parse(&text, &base) {
+        Ok(playlist) => playlist,
+        Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
+    };
+
+    let (video_url, video_text, audio_url) = match playlist {
+        crate::hls::Playlist::Master {
+            variants,
+            renditions,
+        } => {
+            let Some(best) = crate::hls::best_variant(&variants) else {
+                return hls_fail(&ctx, &state, &id, "the playlist lists no variants".into());
+            };
+            let audio_url = crate::hls::separate_audio_for(best, &renditions)
+                .and_then(|rendition| rendition.uri.clone());
+            let variant_url = best.uri.clone();
+            let variant_text =
+                match hls_fetch_text(&client, &variant_url, &headers, auth.as_ref()).await {
+                    Ok(text) => text,
+                    Err(e) => return hls_fail(&ctx, &state, &id, e),
+                };
+            (variant_url, variant_text, audio_url)
+        }
+        crate::hls::Playlist::Media(_) => (url.clone(), text.clone(), None),
+    };
+
+    let prepared = match hls_prepare_media(
+        &client,
+        &video_url,
+        &video_text,
+        &headers,
+        auth.as_ref(),
+    )
+    .await
+    {
+        Ok(prepared) => prepared,
+        Err(e) => return hls_fail(&ctx, &state, &id, e),
+    };
+
+    let audio = match audio_url {
+        Some(audio_url) => {
+            let audio_text =
+                match hls_fetch_text(&client, &audio_url, &headers, auth.as_ref()).await {
+                    Ok(text) => text,
+                    Err(e) => return hls_fail(&ctx, &state, &id, e),
+                };
+            match hls_prepare_media(&client, &audio_url, &audio_text, &headers, auth.as_ref())
+                .await
+            {
+                Ok(prepared) => Some((audio_url, prepared)),
+                Err(e) => return hls_fail(&ctx, &state, &id, e),
+            }
+        }
+        None => None,
+    };
+
+    let PreparedMedia {
+        media: video_media,
+        cryptos: video_cryptos,
+    } = prepared;
+
+    if let Some((audio_url, _)) = &audio {
+        if crate::media::which("ffmpeg").is_none() {
+            return hls_fail(
+                &ctx,
+                &state,
+                &id,
+                "this HLS master keeps audio in a separate rendition; merging it needs \
+                 ffmpeg — install ffmpeg and retry"
+                    .into(),
+            );
+        }
+        log::info!("hls separate audio id={id}: audio playlist {audio_url}");
+    }
+
+    let video_init = video_media.init.clone().map(|uri| (uri, None));
+
+    // ---- 2. One stream: concatenate, then optionally remux to MP4 ----
+    if audio.is_none() {
+        let container = if video_init.is_some() { "mp4" } else { "ts" };
+        {
+            let mut d = state.download.lock().unwrap();
+            d.retarget_extension(container);
+        }
+        let (save_path, part_path) = {
+            let d = state.download.lock().unwrap();
+            (d.save_path.clone(), d.part_path())
+        };
+        let job = StreamJob {
+            label: "stream",
+            fingerprint: url.clone(),
+            segments: video_media.segments.clone(),
+            cryptos: video_cryptos.clone(),
+            init: video_init.clone(),
+            part_path: part_path.clone(),
+            sidecar: hls_sidecar(&part_path),
+        };
+        let mut progress = ProgressBase {
+            total_segments: video_media.segments.len(),
+            done: 0,
+            bytes: 0,
+            media_done: 0.0,
+            media_total: video_media.duration,
+        };
+        match download_stream(
+            &ctx, &state, &id, &client, &headers, auth.as_ref(), &limiter, &control, &live,
+            &job, &mut progress,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+        }
+
+        if state.control.is_removed() {
+            ctx.scheduler.release_download_state(&id);
+            return;
+        }
+        if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
+            return hls_fail(
+                &ctx,
+                &state,
+                &id,
+                format!(
+                    "could not move {} to {}: {e}",
+                    part_path.display(),
+                    save_path.display()
+                ),
+            );
+        }
+        let _ = tokio::fs::remove_file(&job.sidecar).await;
+
+        // MPEG-TS plays everywhere worth playing it, but MP4 is what users
+        // expect from a download manager. Remuxing is a stream copy; when
+        // it fails the `.ts` is still a complete, playable file.
+        let mut final_path = save_path.clone();
+        let mut final_size = progress.bytes;
+        if container == "ts" {
+            match hls_remux_to_mp4(&save_path).await {
+                Ok(mp4) => {
+                    final_size = tokio::fs::metadata(&mp4)
+                        .await
+                        .map(|m| m.len())
+                        .unwrap_or(progress.bytes);
+                    final_path = mp4.clone();
+                    log::info!("hls remuxed id={id} to {}", mp4.display());
+                }
+                Err(e) => {
+                    log::warn!("hls kept {} (remux unavailable: {e})", save_path.display());
+                }
+            }
+        }
+        complete_media_download(&ctx, &state, &id, &final_path, final_size);
+        return;
+    }
+
+    // ---- 3. Separate audio: download both streams, then mux ----
+    let (audio_url, audio) = audio.expect("checked above");
+    {
+        let mut d = state.download.lock().unwrap();
+        d.retarget_extension("mp4");
+    }
+    let (save_path, part_path) = {
+        let d = state.download.lock().unwrap();
+        (d.save_path.clone(), d.part_path())
+    };
+    let video_part = with_suffix(&part_path, ".video");
+    let audio_part = with_suffix(&part_path, ".audio");
+    let video_job = StreamJob {
+        label: "video",
+        fingerprint: video_url,
+        segments: video_media.segments.clone(),
+        cryptos: video_cryptos.clone(),
+        init: video_init,
+        part_path: video_part.clone(),
+        sidecar: hls_sidecar(&video_part),
+    };
+    let audio_job = StreamJob {
+        label: "audio",
+        fingerprint: audio_url,
+        segments: audio.media.segments.clone(),
+        cryptos: audio.cryptos.clone(),
+        init: audio.media.init.clone().map(|uri| (uri, None)),
+        part_path: audio_part.clone(),
+        sidecar: hls_sidecar(&audio_part),
+    };
+    let mut progress = ProgressBase {
+        total_segments: video_job.segments.len() + audio_job.segments.len(),
+        done: 0,
+        bytes: 0,
+        media_done: 0.0,
+        media_total: video_media.duration + audio.media.duration,
+    };
+    for job in [&video_job, &audio_job] {
+        match download_stream(
+            &ctx, &state, &id, &client, &headers, auth.as_ref(), &limiter, &control, &live,
+            job, &mut progress,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+        }
+    }
     if state.control.is_removed() {
         ctx.scheduler.release_download_state(&id);
         return;
     }
-    if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
+    let (final_path, final_size) =
+        match merge_audio_video(&video_part, &audio_part, &save_path).await {
+            Ok(result) => result,
+            Err(e) => return hls_fail(&ctx, &state, &id, e),
+        };
+    for path in [
+        &video_part,
+        &audio_part,
+        &video_job.sidecar,
+        &audio_job.sidecar,
+    ] {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    complete_media_download(&ctx, &state, &id, &final_path, final_size);
+}
+
+/// Convert one DASH representation into a segment stream.
+fn dash_stream_job(
+    label: &'static str,
+    url: &str,
+    track: &crate::dash::Track,
+    part_path: std::path::PathBuf,
+) -> StreamJob {
+    let segments = track
+        .segments
+        .iter()
+        .enumerate()
+        .map(|(index, segment)| crate::hls::Segment {
+            uri: segment.uri.clone(),
+            duration: segment.duration,
+            range: segment.range,
+            sequence: index as u64,
+            key: None,
+        })
+        .collect::<Vec<_>>();
+    let cryptos = vec![None; segments.len()];
+    StreamJob {
+        label,
+        fingerprint: format!("{url}|{}", track.id),
+        segments,
+        cryptos,
+        init: track.init.clone().map(|s| (s.uri, s.range)),
+        sidecar: hls_sidecar(&part_path),
+        part_path,
+    }
+}
+
+/// Download a DASH manifest by fetching its selected representations.
+///
+/// A single representation (a muxed video or an audio-only stream) is
+/// concatenated into one file. A video+audio pair is downloaded as two
+/// temporary streams and muxed with ffmpeg (validated: the result must
+/// contain both stream types when ffprobe can check).
+async fn run_dash_download(
+    ctx: Arc<RunContext>,
+    state: Arc<TaskState>,
+    proxy: Option<String>,
+    id: String,
+) {
+    let control = Arc::clone(&state.control);
+    let (url, headers, auth, per_download_limit) = {
+        let d = state.download.lock().unwrap();
+        (
+            d.url.clone(),
+            d.headers.clone(),
+            d.auth.clone(),
+            d.speed_limit.unwrap_or(0),
+        )
+    };
+    let client = build_client(proxy.as_deref());
+    let limiter = Arc::new(CombinedLimiter::from_shared(
+        ctx.global_limiter.global_bucket(),
+        per_download_limit,
+    ));
+    let live = Arc::new(AtomicU64::new(0));
+
+    let text = match hls_fetch_text(&client, &url, &headers, auth.as_ref()).await {
+        Ok(text) => text,
+        Err(e) => return hls_fail(&ctx, &state, &id, e),
+    };
+    let base = match url::Url::parse(&url) {
+        Ok(base) => base,
+        Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid manifest URL: {e}")),
+    };
+    let manifest = match crate::dash::parse(&text, &base) {
+        Ok(manifest) => manifest,
+        Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
+    };
+    let selection = manifest.select();
+    let tracks: Vec<&crate::dash::Track> = [selection.video, selection.audio]
+        .into_iter()
+        .flatten()
+        .collect();
+    if tracks.is_empty() {
         return hls_fail(
             &ctx,
             &state,
             &id,
-            format!(
-                "could not move {} to {}: {e}",
-                part_path.display(),
-                save_path.display()
-            ),
+            "the manifest lists no downloadable video or audio representation".into(),
         );
     }
-    let _ = tokio::fs::remove_file(&sidecar).await;
-
-    // MPEG-TS plays everywhere worth playing it, but MP4 is what users
-    // expect from a download manager. Remuxing is a stream copy; when
-    // it fails the `.ts` is still a complete, playable file.
-    if container == "ts" {
-        match hls_remux_to_mp4(&save_path).await {
-            Ok(mp4) => {
-                let size = tokio::fs::metadata(&mp4)
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(downloaded);
-                let mut d = state.download.lock().unwrap();
-                d.save_path = mp4.clone();
-                if let Some(name) = mp4.file_name().and_then(|n| n.to_str()) {
-                    d.filename = name.to_string();
-                }
-                d.total_size = Some(size);
-                d.downloaded = size;
-                d.chunks = vec![ChunkState {
-                    index: 0,
-                    start: 0,
-                    end: size.saturating_sub(1),
-                    downloaded: size,
-                }];
-                let _ = ctx.storage.save_download(&d);
-                log::info!("hls remuxed id={id} to {}", mp4.display());
-            }
-            Err(e) => {
-                log::warn!(
-                    "hls kept {} (remux unavailable: {e})",
-                    save_path.display()
-                );
-            }
-        }
+    if tracks.len() == 2 && crate::media::which("ffmpeg").is_none() {
+        return hls_fail(
+            &ctx,
+            &state,
+            &id,
+            "this DASH stream has separate video and audio tracks; merging them needs \
+             ffmpeg — install ffmpeg and retry"
+                .into(),
+        );
     }
 
+    // ---- one representation: concatenate into the final file ----
+    if tracks.len() == 1 {
+        let track = tracks[0];
+        {
+            let mut d = state.download.lock().unwrap();
+            d.retarget_extension(track.extension());
+        }
+        let (save_path, part_path) = {
+            let d = state.download.lock().unwrap();
+            (d.save_path.clone(), d.part_path())
+        };
+        let job = dash_stream_job("stream", &url, track, part_path.clone());
+        let mut progress = ProgressBase {
+            total_segments: job.segments.len(),
+            done: 0,
+            bytes: 0,
+            media_done: 0.0,
+            media_total: track.duration,
+        };
+        match download_stream(
+            &ctx, &state, &id, &client, &headers, auth.as_ref(), &limiter, &control, &live,
+            &job, &mut progress,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+        }
+        if state.control.is_removed() {
+            ctx.scheduler.release_download_state(&id);
+            return;
+        }
+        if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
+            return hls_fail(
+                &ctx,
+                &state,
+                &id,
+                format!(
+                    "could not move {} to {}: {e}",
+                    part_path.display(),
+                    save_path.display()
+                ),
+            );
+        }
+        let _ = tokio::fs::remove_file(&job.sidecar).await;
+        complete_media_download(&ctx, &state, &id, &save_path, progress.bytes);
+        return;
+    }
+
+    // ---- video + audio: two streams, then mux ----
+    let video_track = tracks[0];
+    let audio_track = tracks[1];
     {
         let mut d = state.download.lock().unwrap();
-        if container == "ts" && d.save_path == save_path {
-            // No remux: the row keeps the `.ts` and its real size.
-            d.downloaded = downloaded;
-            d.total_size = Some(downloaded);
-            d.chunks = vec![ChunkState {
-                index: 0,
-                start: 0,
-                end: downloaded.saturating_sub(1),
-                downloaded,
-            }];
-        }
-        if let Some(sp) = d.segment_progress.as_mut() {
-            sp.done = sp.total;
-            sp.active = 0;
-        }
-        d.can_resume = false;
-        d.status = DownloadStatus::Completed;
-        d.finished_at = Some(chrono::Utc::now());
-        d.error = None;
-        let _ = ctx.storage.save_download(&d);
-        let _ = ctx.storage.add_history(
-            Some(&id),
-            &d.url,
-            &d.filename,
-            d.total_size,
-            &d.finished_at.unwrap().to_rfc3339(),
-            d.category.as_deref(),
-            None,
-        );
-        ctx.emit(DownloadEvent::Completed(d.clone()));
+        d.retarget_extension("mp4");
     }
-    ctx.scheduler.release_download_state(&id);
+    let (save_path, part_path) = {
+        let d = state.download.lock().unwrap();
+        (d.save_path.clone(), d.part_path())
+    };
+    let video_part = with_suffix(&part_path, ".video");
+    let audio_part = with_suffix(&part_path, ".audio");
+    let video_job = dash_stream_job("video", &url, video_track, video_part.clone());
+    let audio_job = dash_stream_job("audio", &url, audio_track, audio_part.clone());
+    let mut progress = ProgressBase {
+        total_segments: video_job.segments.len() + audio_job.segments.len(),
+        done: 0,
+        bytes: 0,
+        media_done: 0.0,
+        media_total: video_track.duration + audio_track.duration,
+    };
+    for job in [&video_job, &audio_job] {
+        match download_stream(
+            &ctx, &state, &id, &client, &headers, auth.as_ref(), &limiter, &control, &live,
+            job, &mut progress,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+        }
+    }
+    if state.control.is_removed() {
+        ctx.scheduler.release_download_state(&id);
+        return;
+    }
+    let (final_path, final_size) =
+        match merge_audio_video(&video_part, &audio_part, &save_path).await {
+            Ok(result) => result,
+            Err(e) => return hls_fail(&ctx, &state, &id, e),
+        };
+    for path in [
+        &video_part,
+        &audio_part,
+        &video_job.sidecar,
+        &audio_job.sidecar,
+    ] {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    complete_media_download(&ctx, &state, &id, &final_path, final_size);
 }
 
 /// Compute the lowercase hex digest of a file for the given algorithm.
@@ -2118,9 +2532,11 @@ mod tests {
             next: 1,
             bytes: 123,
         };
-        assert!(hls_resume_matches(&good, &good.url, &media));
+        let first = media.segments[0].uri.clone();
+        let count = media.segments.len();
+        assert!(hls_resume_matches(&good, &good.url, &first, count));
         assert!(
-            !hls_resume_matches(&good, "https://cdn.test/other.m3u8", &media),
+            !hls_resume_matches(&good, "https://cdn.test/other.m3u8", &first, count),
             "a different playlist must restart"
         );
         assert!(
@@ -2130,7 +2546,8 @@ mod tests {
                     ..good.clone()
                 },
                 "https://cdn.test/hls/stream.m3u8",
-                &media
+                &first,
+                count
             ),
             "an edited playlist (different segment count) must restart"
         );
@@ -2141,7 +2558,8 @@ mod tests {
                     ..good.clone()
                 },
                 "https://cdn.test/hls/stream.m3u8",
-                &media
+                &first,
+                count
             ),
             "a next index past the end is not a resume point"
         );

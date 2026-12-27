@@ -657,3 +657,112 @@ async fn the_row_enters_downloading_before_the_segments_run() {
         "the row must leave Connecting once the segments start, got {seen:?}"
     );
 }
+
+/// A master that puts audio in a separate rendition: both playlists
+/// must be downloaded and muxed, not silently reduced to a video-only
+/// file.
+#[tokio::test]
+async fn a_master_with_a_separate_audio_rendition_is_muxed_into_one_mp4() {
+    if dm_engine::media::which("ffmpeg").is_none() || dm_engine::media::which("ffprobe").is_none() {
+        eprintln!("skipping: ffmpeg/ffprobe is not installed");
+        return;
+    }
+    let gen = tempfile::tempdir().unwrap();
+    let video_path = gen.path().join("video.ts");
+    let video = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=128x72:rate=5",
+            "-c:v",
+            "mpeg2video",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&video_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("spawn ffmpeg");
+    assert!(video.success(), "could not synthesise a video TS");
+
+    let audio_path = gen.path().join("audio.ts");
+    let audio = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:a",
+            "mp2",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&audio_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("spawn ffmpeg");
+    assert!(audio.success(), "could not synthesise an audio TS");
+
+    let mut assets = HashMap::new();
+    assets.insert(
+        "/master.m3u8".to_string(),
+        playlist(
+            "#EXTM3U\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=128x72,AUDIO=\"aud\"\n\
+             video.m3u8\n",
+        ),
+    );
+    assets.insert(
+        "/video.m3u8".to_string(),
+        playlist("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nvideo.ts\n#EXT-X-ENDLIST\n"),
+    );
+    assets.insert(
+        "/audio.m3u8".to_string(),
+        playlist("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\naudio.ts\n#EXT-X-ENDLIST\n"),
+    );
+    assets.insert("/video.ts".to_string(), segment(std::fs::read(&video_path).unwrap()));
+    assets.insert("/audio.ts".to_string(), segment(std::fs::read(&audio_path).unwrap()));
+    let port = serve(assets);
+
+    let out_dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::new(Storage::open_memory().unwrap());
+    let id = add(
+        &mgr,
+        out_dir.path(),
+        format!("http://127.0.0.1:{port}/master.m3u8"),
+        "master.m3u8",
+    );
+
+    let done = wait_done(&mgr, &id, Duration::from_secs(120)).await;
+    assert_eq!(done.status, DownloadStatus::Completed, "{:?}", done.error);
+    assert_eq!(done.filename, "master.mp4");
+    let out = PathBuf::from(&done.save_path);
+    assert!(out.is_file(), "muxed file missing: {}", out.display());
+    let streams = dm_engine::media::probe_stream_counts(&out)
+        .await
+        .expect("ffprobe on the muxed file");
+    assert_eq!(streams.0, 1, "exactly one video stream, got {streams:?}");
+    assert_eq!(streams.1, 1, "exactly one audio stream, got {streams:?}");
+    let leftovers: Vec<_> = std::fs::read_dir(out_dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n != "master.mp4")
+        .collect();
+    assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
+}

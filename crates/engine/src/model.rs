@@ -237,11 +237,9 @@ pub struct Download {
     pub mirrors: Vec<String>,
     /// Optional media manifest hint. When the URL points at an
     /// HLS `.m3u8` or DASH `.mpd` manifest, the engine's task
-    /// layer can pick the right downloader. `None` means
-    /// "plain HTTP" (the default path). For v1 this is a
-    /// marker only — a full HLS/DASH implementation (segment
-    /// fetching, retry, optional ffmpeg remux) is a separate
-    /// piece of work tracked in TODO.md.
+    /// layer dispatches to the matching segment downloader
+    /// (`run_hls_download` / `run_dash_download`). `None` means
+    /// "plain HTTP" (the default path).
     #[serde(default)]
     pub media: Option<MediaKind>,
     /// `Some` only for manifest-backed downloads. `chunks` stays empty
@@ -252,9 +250,8 @@ pub struct Download {
 }
 
 /// HLS / DASH manifest kinds. The presence of `Some(kind)`
-/// tells the engine to dispatch to a media-specific downloader
-/// instead of the plain HTTP path. For v1 we only mark the
-/// kind; actual segment fetching is a follow-up.
+/// tells the engine to dispatch to the matching segment
+/// downloader instead of the plain HTTP path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MediaKind {
@@ -332,14 +329,23 @@ impl Download {
     /// (Tauri command, browser capture, resume from SQLite) must agree
     /// on the filename *before* the row is shown.
     pub fn normalize_media(&mut self) {
-        if self.media.is_none() && crate::hls::is_hls_url(&self.url) {
-            self.media = Some(MediaKind::Hls);
+        if self.media.is_none() {
+            if crate::hls::is_hls_url(&self.url) {
+                self.media = Some(MediaKind::Hls);
+            } else if crate::dash::is_dash_url(&self.url) {
+                self.media = Some(MediaKind::Dash);
+            }
         }
         if self.media == Some(MediaKind::Hls) {
             self.retarget_extension("ts");
             // HLS progress is tracked per segment (`HlsProgress`
             // sidecar), not as byte ranges, so the generic chunk resume
             // maths does not apply.
+            self.can_resume = false;
+        } else if self.media == Some(MediaKind::Dash) {
+            // DASH segments assemble into an MP4 (or the container the
+            // manifest's MIME type implies, retargeted at download time).
+            self.retarget_extension("mp4");
             self.can_resume = false;
         }
     }

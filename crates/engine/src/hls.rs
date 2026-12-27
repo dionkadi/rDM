@@ -10,15 +10,17 @@
 //! Scope, deliberately:
 //!
 //! * **Master playlists** are reduced to their highest-bandwidth variant.
-//!   A master that puts audio in a *separate* rendition is rejected
-//!   (`separate_audio`) — concatenating the video-only variant would
-//!   produce a silent file, which is worse than saying so.
+//!   A master that puts audio in a *separate* rendition is kept as such:
+//!   the task layer downloads both playlists and muxes them (ffmpeg),
+//!   because concatenating the video-only variant would produce a
+//!   silent file.
 //! * **Media playlists** must be VOD (`#EXT-X-ENDLIST`). A live playlist
 //!   is an endless stream, not a file, and DM has no notion of "stop
 //!   after N minutes".
 //! * **Encryption** is reported, not silently ignored: `#EXT-X-KEY`
-//!   with `METHOD=AES-128` means the segments are ciphertext, and
-//!   writing those bytes to a `.ts` would be a corrupt file.
+//!   with `METHOD=AES-128` is decrypted (the task layer fetches the key);
+//!   `SAMPLE-AES` and DRM (`skd://` FairPlay key URIs) are refused with
+//!   a reason, because writing those bytes as media would be corrupt.
 //! * `#EXT-X-BYTERANGE` and `#EXT-X-MAP` (fMP4) are supported because
 //!   they change how bytes are fetched / assembled, not just metadata.
 //!
@@ -46,6 +48,24 @@ pub struct Variant {
     pub bandwidth: u64,
     /// Height from `RESOLUTION=WxH`, when present.
     pub height: Option<u32>,
+    /// The `AUDIO` group this variant belongs to, when the master names
+    /// one. It is the link to a separate audio [`Rendition`].
+    pub audio_group: Option<String>,
+}
+
+/// One `#EXT-X-MEDIA:TYPE=AUDIO` rendition of a master playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendition {
+    pub group_id: String,
+    pub name: Option<String>,
+    pub language: Option<String>,
+    pub default: bool,
+    pub autoselect: bool,
+    /// `None` means the audio is muxed into the variant playlist itself;
+    /// `Some` means a separate audio playlist that has to be downloaded
+    /// and muxed with the video.
+    pub uri: Option<String>,
+    pub channels: Option<String>,
 }
 
 /// One media segment.
@@ -96,9 +116,10 @@ pub struct MediaPlaylist {
 pub enum Playlist {
     Master {
         variants: Vec<Variant>,
-        /// A master that declares an audio rendition with its own URI:
-        /// the chosen variant is video-only.
-        separate_audio: bool,
+        /// Every `EXT-X-MEDIA:TYPE=AUDIO` rendition the master declares.
+        /// A rendition with a URI is a separate audio stream; one without
+        /// a URI means the variant already carries the audio.
+        renditions: Vec<Rendition>,
     },
     Media(MediaPlaylist),
 }
@@ -196,8 +217,8 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
     }
 
     let mut variants: Vec<Variant> = Vec::new();
-    let mut pending_variant: Option<(u64, Option<u32>)> = None;
-    let mut separate_audio = false;
+    let mut pending_variant: Option<(u64, Option<u32>, Option<String>)> = None;
+    let mut renditions: Vec<Rendition> = Vec::new();
 
     let mut segments: Vec<Segment> = Vec::new();
     let mut pending_duration: Option<f64> = None;
@@ -222,7 +243,8 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
             let height = attr(&attrs, "RESOLUTION")
                 .and_then(|v| v.split_once('x').map(|(_, h)| h.to_string()))
                 .and_then(|h| h.parse::<u32>().ok());
-            pending_variant = Some((bandwidth, height));
+            let audio_group = attr(&attrs, "AUDIO").map(|g| g.to_string());
+            pending_variant = Some((bandwidth, height, audio_group));
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
@@ -230,11 +252,29 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
             let is_audio = attr(&attrs, "TYPE")
                 .map(|t| t.eq_ignore_ascii_case("AUDIO"))
                 .unwrap_or(false);
-            // A rendition with a URI is a separate stream: the variant
-            // playlist then carries video only.
-            if is_audio && attr(&attrs, "URI").is_some() {
-                separate_audio = true;
+            if !is_audio {
+                continue;
             }
+            let Some(group_id) = attr(&attrs, "GROUP-ID") else {
+                continue;
+            };
+            let uri = match attr(&attrs, "URI") {
+                Some(u) => Some(resolve(base, u)?),
+                None => None,
+            };
+            renditions.push(Rendition {
+                group_id: group_id.to_string(),
+                name: attr(&attrs, "NAME").map(|v| v.to_string()),
+                language: attr(&attrs, "LANGUAGE").map(|v| v.to_string()),
+                default: attr(&attrs, "DEFAULT")
+                    .map(|v| v.eq_ignore_ascii_case("YES"))
+                    .unwrap_or(false),
+                autoselect: attr(&attrs, "AUTOSELECT")
+                    .map(|v| v.eq_ignore_ascii_case("YES"))
+                    .unwrap_or(false),
+                uri,
+                channels: attr(&attrs, "CHANNELS").map(|v| v.to_string()),
+            });
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
@@ -291,11 +331,12 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
 
         // A URI line.
         let uri = resolve(base, line)?;
-        if let Some((bandwidth, height)) = pending_variant.take() {
+        if let Some((bandwidth, height, audio_group)) = pending_variant.take() {
             variants.push(Variant {
                 uri,
                 bandwidth,
                 height,
+                audio_group,
             });
             continue;
         }
@@ -320,7 +361,7 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
     if !variants.is_empty() {
         return Ok(Playlist::Master {
             variants,
-            separate_audio,
+            renditions,
         });
     }
     if segments.is_empty() {
@@ -342,6 +383,31 @@ pub fn best_variant(variants: &[Variant]) -> Option<&Variant> {
     variants
         .iter()
         .max_by_key(|v| (v.bandwidth, v.height.unwrap_or(0)))
+}
+
+/// The separate audio rendition belonging to `variant`, if the master
+/// puts audio outside the variant playlist.
+///
+/// Matching is by the variant's `AUDIO` group. A group whose renditions
+/// have no URI means the audio is muxed into the variant itself; a
+/// variant with no `AUDIO` attribute is also self-contained. Within a
+/// group, `DEFAULT=YES` wins, then `AUTOSELECT=YES`, then the first
+/// listed rendition.
+pub fn separate_audio_for<'a>(
+    variant: &Variant,
+    renditions: &'a [Rendition],
+) -> Option<&'a Rendition> {
+    let group = variant.audio_group.as_deref()?;
+    let candidates: Vec<&Rendition> = renditions
+        .iter()
+        .filter(|r| r.group_id == group && r.uri.is_some())
+        .collect();
+    candidates
+        .iter()
+        .copied()
+        .find(|r| r.default)
+        .or_else(|| candidates.iter().copied().find(|r| r.autoselect))
+        .or_else(|| candidates.first().copied())
 }
 
 #[cfg(test)]
@@ -498,13 +564,13 @@ mod tests {
                     1080/index.m3u8\n";
         let Playlist::Master {
             variants,
-            separate_audio,
+            renditions,
         } = parse(text, &base()).unwrap()
         else {
             panic!("expected a master playlist");
         };
         assert_eq!(variants.len(), 2);
-        assert!(!separate_audio);
+        assert!(renditions.is_empty());
         assert_eq!(
             best_variant(&variants).map(|v| v.uri.as_str()),
             Some("https://cdn.test/hls/1080/index.m3u8")
@@ -519,12 +585,64 @@ mod tests {
                     #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"aud\"\n\
                     video.m3u8\n";
         let Playlist::Master {
-            separate_audio, ..
+            variants,
+            renditions,
         } = parse(text, &base()).unwrap()
         else {
             panic!("expected a master playlist");
         };
-        assert!(separate_audio);
+        let variant = best_variant(&variants).unwrap();
+        assert_eq!(variant.audio_group.as_deref(), Some("aud"));
+        assert_eq!(renditions.len(), 1);
+        assert_eq!(
+            renditions[0].uri.as_deref(),
+            Some("https://cdn.test/hls/audio/en.m3u8")
+        );
+        assert_eq!(
+            separate_audio_for(variant, &renditions)
+                .and_then(|r| r.uri.as_deref()),
+            Some("https://cdn.test/hls/audio/en.m3u8")
+        );
+    }
+
+    #[test]
+    fn audio_in_the_variant_is_not_a_separate_rendition() {
+        let text = "#EXTM3U\n\
+                    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\"\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"aud\"\n\
+                    video.m3u8\n";
+        let Playlist::Master {
+            variants,
+            renditions,
+        } = parse(text, &base()).unwrap()
+        else {
+            panic!("expected a master playlist");
+        };
+        let variant = best_variant(&variants).unwrap();
+        assert!(separate_audio_for(variant, &renditions).is_none());
+    }
+
+    #[test]
+    fn default_audio_rendition_wins() {
+        let text = "#EXTM3U\n\
+                    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",URI=\"en.m3u8\"\n\
+                    #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"ja\",DEFAULT=YES,URI=\"ja.m3u8\"\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"aud\"\n\
+                    video.m3u8\n";
+        let Playlist::Master {
+            variants,
+            renditions,
+        } = parse(text, &base()).unwrap()
+        else {
+            panic!("expected a master playlist");
+        };
+        let variant = best_variant(&variants).unwrap();
+        let audio = separate_audio_for(variant, &renditions).expect("separate audio");
+        assert_eq!(audio.name.as_deref(), Some("ja"));
+        assert_eq!(
+            audio.uri.as_deref(),
+            Some("https://cdn.test/hls/ja.m3u8")
+        );
     }
 
     #[test]

@@ -1034,6 +1034,7 @@ dependencies = [
  "hex",
  "log",
  "md-5",
+ "quick-xml",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
