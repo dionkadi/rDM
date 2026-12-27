@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { Download } from "../types";
-import { addDownload, downloads } from "../stores/downloads";
+import * as api from "../api";
+import { addDownload, downloads, refreshDownloads } from "../stores/downloads";
 import { demoMode } from "../stores/ui";
 import { isUrl } from "../utils/formatters";
 import { makeDemoDownload } from "../demo";
@@ -39,4 +40,21 @@ export async function addDownloadFromUrl(input: AddDownloadInput): Promise<Downl
     checksum: input.checksum ?? null,
   });
   return null;
+}
+
+/**
+ * Import local files dropped from another application. The engine
+ * copies each file into the download folder (`file://` source), so the
+ * rows behave like normal completed downloads. Returns the queued rows
+ * and the per-entry errors the command reported.
+ */
+export async function addLocalFilesFromPaths(
+  paths: string[],
+): Promise<{ added: Download[]; errors: string[] }> {
+  if (get(demoMode)) {
+    throw new Error("Importing local files needs the desktop app.");
+  }
+  const result = await api.addLocalFiles(paths);
+  await refreshDownloads();
+  return result;
 }

@@ -4,6 +4,7 @@
   import { flip } from "svelte/animate";
   import { fade } from "svelte/transition";
   import { readText } from "@tauri-apps/plugin-clipboard-manager";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import AddComposer from "./lib/components/AddComposer.svelte";
@@ -64,9 +65,16 @@
     FILTER_LABELS,
     type FilterKey,
   } from "./lib/stores/ui";
-  import { addDownloadFromUrl } from "./lib/actions/addDownload";
+  import { addDownloadFromUrl, addLocalFilesFromPaths } from "./lib/actions/addDownload";
   import { seedDemo, startDemoSimulation } from "./lib/demo";
-  import { fmtBytes, filenameFromUrl, splitUrls, truncate } from "./lib/utils/formatters";
+  import {
+    fmtBytes,
+    filenameFromUrl,
+    localPathsFromDrop,
+    localSourceKey,
+    splitUrls,
+    truncate,
+  } from "./lib/utils/formatters";
   import { inert } from "./lib/utils/inert";
   import type { Download, ToolInfo } from "./lib/types";
 
@@ -77,6 +85,11 @@
   let clipTimer: ReturnType<typeof setInterval> | null = null;
   let stopDemoSim: (() => void) | null = null;
   let dragDepth = 0;
+  let unlistenDragDrop: (() => void) | null = null;
+  // The same drop can arrive twice (Tauri's native file-drop event and
+  // the webview's HTML5 drop). The first one imports; the second is
+  // ignored within this window.
+  let lastLocalImport = { key: "", at: 0 };
 
   $: query = $searchQuery.trim();
   $: visible = filterDownloads($downloads, $activeFilter, query);
@@ -569,19 +582,79 @@
     e.preventDefault();
   }
 
+  /**
+   * Import local files dropped from another app. The same drop can
+   * arrive through both Tauri's native drop event and the webview's
+   * HTML5 drop; the second copy of an identical drop within 1.5 s is
+   * ignored so a file is not imported twice.
+   */
+  async function importLocalSources(sources: string[]) {
+    const unique = new Map<string, string>();
+    for (const source of sources) {
+      const key = localSourceKey(source);
+      if (key && !unique.has(key)) unique.set(key, source);
+    }
+    if (unique.size === 0) return;
+    const key = [...unique.keys()].sort().join("\n");
+    const now = Date.now();
+    if (key === lastLocalImport.key && now - lastLocalImport.at < 1500) return;
+    lastLocalImport = { key, at: now };
+    if (get(demoMode)) {
+      showToast({
+        kind: "info",
+        title: "Preview mode",
+        message: "Importing local files needs the desktop app.",
+      });
+      return;
+    }
+    try {
+      const result = await addLocalFilesFromPaths([...unique.values()]);
+      if (result.added.length > 0) {
+        showToast({
+          kind: "success",
+          title:
+            result.added.length === 1
+              ? "File imported"
+              : `${result.added.length} files imported`,
+          message: result.added[0]?.filename ?? "",
+        });
+      }
+      if (result.errors.length > 0) {
+        showToast({
+          kind: "error",
+          title:
+            result.added.length > 0
+              ? `${result.errors.length} couldn't be imported`
+              : "Couldn't import file",
+          message: result.errors[0],
+        });
+      }
+    } catch (err) {
+      showToast({ kind: "error", title: "Couldn't import file", message: String(err) });
+    }
+  }
+
   async function onDrop(e: DragEvent) {
     e.preventDefault();
     dragDepth = 0;
     dragActive.set(false);
     const raw = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
+    // Local files: a `file://` URL in the uri-list, an absolute path in
+    // plain text, or a File entry that carries its path (Tauri/webview).
+    const filePaths = Array.from(e.dataTransfer?.files ?? [])
+      .map((file) => (file as File & { path?: string }).path)
+      .filter((path): path is string => typeof path === "string" && path.length > 0);
+    const localSources = localPathsFromDrop(raw, filePaths);
+    if (localSources.length > 0) void importLocalSources(localSources);
     // One parser for paste, clipboard and drop: whitespace separated,
     // non-URL tokens (`#` comments in a uri-list) ignored, duplicates
     // removed.
     const urls = splitUrls(raw);
-    if (urls.length === 0) {
+    if (urls.length === 0 && localSources.length === 0) {
       showToast({ kind: "info", title: "No links found", message: "Drop http(s) links to add them." });
       return;
     }
+    if (urls.length === 0) return;
     let added = 0;
     let first = "";
     for (const url of urls) {
@@ -703,6 +776,27 @@
       startClipboardMonitor();
       startSpeedMonitor();
       await startEventListener();
+      if (!get(demoMode)) {
+        try {
+          // Tauri's native drop event carries local file paths (the
+          // webview HTML5 drop does not always expose them, and on
+          // Windows it is disabled while native drag-drop is on).
+          unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
+            const payload = event.payload;
+            if (payload.type === "enter") {
+              dragActive.set(true);
+            } else if (payload.type === "leave") {
+              dragActive.set(false);
+            } else if (payload.type === "drop") {
+              dragActive.set(false);
+              dragDepth = 0;
+              void importLocalSources(payload.paths);
+            }
+          });
+        } catch {
+          // Browser preview / no Tauri webview: HTML5 drop still works.
+        }
+      }
       api
         .probeFfmpeg()
         .then((tool) => (ffmpegState = tool))
@@ -714,6 +808,8 @@
     stopClipboardMonitor();
     stopSpeedMonitor();
     stopEventListener();
+    unlistenDragDrop?.();
+    unlistenDragDrop = null;
     stopDemoSim?.();
     setBodyScrollLocked(false);
   });

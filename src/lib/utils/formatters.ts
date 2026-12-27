@@ -100,3 +100,55 @@ export function splitUrls(text: string): string[] {
   }
   return urls;
 }
+
+/**
+ * True for a dropped source that names a file on this machine: a
+ * `file://` URL or an absolute OS path (POSIX `/...` or Windows `C:\...`).
+ */
+export function isLocalPathSource(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  if (/^file:\/\//i.test(s)) return true;
+  if (/^[A-Za-z]:[\\/]/.test(s)) return true;
+  return s.startsWith("/");
+}
+
+/**
+ * Normalise a local source to a comparable path. `file://` URLs are
+ * decoded (and a Windows `/C:/...` URL path loses its leading slash) so
+ * the same file dropped through a `text/uri-list` and through Tauri's
+ * native drop event dedupes to one key.
+ */
+export function localSourceKey(raw: string): string {
+  const s = raw.trim();
+  if (/^file:\/\//i.test(s)) {
+    try {
+      const path = decodeURIComponent(new URL(s).pathname);
+      return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
+    } catch {
+      return s;
+    }
+  }
+  return s;
+}
+
+/**
+ * Local file sources in dropped text and/or a `File` list (entries that
+ * carry a `path`). File URLs in a `text/uri-list` are decoded; other
+ * tokens are ignored. Deduped by normalised path.
+ */
+export function localPathsFromDrop(text: string, filePaths: string[] = []): string[] {
+  const seen = new Set<string>();
+  const sources: string[] = [];
+  const add = (raw: string) => {
+    const value = raw.trim();
+    if (!value || !isLocalPathSource(value)) return;
+    const key = localSourceKey(value);
+    if (seen.has(key)) return;
+    seen.add(key);
+    sources.push(value);
+  };
+  for (const path of filePaths) add(path);
+  for (const token of text.split(/\s+/)) add(token);
+  return sources;
+}

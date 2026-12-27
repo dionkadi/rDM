@@ -167,6 +167,7 @@ fn main() {
             commands::ping,
             commands::app_info,
             commands::add_download,
+            commands::add_local_files,
             commands::list_downloads,
             commands::get_download,
             commands::pause_download,

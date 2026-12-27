@@ -3,11 +3,45 @@
 
 use chrono::{DateTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// Stable identifier for a download (UUID v4 string).
 pub type DownloadId = String;
+
+/// Absolute filesystem path behind a `file://` URL, if `url` is one.
+pub fn file_url_path(url: &str) -> Option<PathBuf> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "file" {
+        return None;
+    }
+    parsed.to_file_path().ok()
+}
+
+/// Resolve a dropped local source: a `file://` URL or an absolute OS path.
+///
+/// The window accepts both forms because apps differ in what they put on
+/// the clipboard/drag payload. Relative paths are rejected — resolving
+/// them against the process working directory would point at an
+/// unrelated file.
+pub fn resolve_local_source(source: &str) -> Option<PathBuf> {
+    let raw = source.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(raw) {
+        if parsed.scheme() == "file" {
+            return parsed.to_file_path().ok();
+        }
+    }
+    let path = PathBuf::from(raw);
+    path.is_absolute().then_some(path)
+}
+
+/// Encode an absolute local path as a `file://` URL for `Download.url`.
+pub fn file_url_for_path(path: &Path) -> Option<String> {
+    url::Url::from_file_path(path).ok().map(|url| url.to_string())
+}
 
 /// Lifecycle state of a single download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,7 +363,26 @@ impl Download {
     /// (Tauri command, browser capture, resume from SQLite) must agree
     /// on the filename *before* the row is shown.
     pub fn normalize_media(&mut self) {
-        if self.media.is_none() {
+        if let Some(source) = file_url_path(&self.url) {
+            // A dropped local file is imported (copied), never parsed as
+            // a manifest — even when its name ends in `.m3u8` / `.mpd`.
+            self.media = None;
+            self.can_resume = false;
+            if self.filename.trim().is_empty() || self.filename == "download.bin" {
+                if let Some(name) = source.file_name().and_then(|n| n.to_str()) {
+                    self.filename = name.to_string();
+                    match self.save_path.parent() {
+                        Some(parent) if !parent.as_os_str().is_empty() => {
+                            self.save_path = parent.join(name);
+                        }
+                        _ => self.save_path = PathBuf::from(name),
+                    }
+                }
+            }
+            return;
+        }
+        let is_http = self.url.starts_with("http://") || self.url.starts_with("https://");
+        if self.media.is_none() && is_http {
             if crate::hls::is_hls_url(&self.url) {
                 self.media = Some(MediaKind::Hls);
             } else if crate::dash::is_dash_url(&self.url) {
@@ -710,5 +763,36 @@ mod tests {
         }"#;
         let s: Settings = serde_json::from_str(old).unwrap();
         assert_eq!(s.proxy_mode, ProxyMode::System);
+    }
+
+    #[test]
+    fn local_source_helpers_accept_file_urls_and_absolute_paths() {
+        let path = "/home/user/My File.zip";
+        let url = file_url_for_path(std::path::Path::new(path)).expect("file url");
+        assert!(url.starts_with("file:///home/user/"), "{url}");
+        assert_eq!(file_url_path(&url).as_deref(), Some(std::path::Path::new(path)));
+        assert_eq!(
+            resolve_local_source(&url).as_deref(),
+            Some(std::path::Path::new(path))
+        );
+        assert_eq!(
+            resolve_local_source(path).as_deref(),
+            Some(std::path::Path::new(path))
+        );
+        assert!(resolve_local_source("relative/file.zip").is_none());
+        assert!(resolve_local_source("https://example.com/file.zip").is_none());
+        assert!(file_url_path("https://example.com/file.zip").is_none());
+    }
+
+    #[test]
+    fn a_local_manifest_named_file_is_imported_not_expanded() {
+        let url = file_url_for_path(std::path::Path::new("/tmp/show.m3u8")).expect("file url");
+        let mut d = Download::new(url);
+        d.save_path = PathBuf::from("/downloads/download.bin");
+        d.filename = "download.bin".into();
+        d.normalize_media();
+        assert_eq!(d.media, None, "a local .m3u8 is a file to copy, not a playlist");
+        assert_eq!(d.filename, "show.m3u8");
+        assert_eq!(d.save_path, PathBuf::from("/downloads/show.m3u8"));
     }
 }

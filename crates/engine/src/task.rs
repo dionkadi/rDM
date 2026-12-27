@@ -18,7 +18,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -245,7 +245,10 @@ pub async fn run_download(ctx: Arc<RunContext>, state: Arc<TaskState>) {
     // An HLS download is a playlist, not a file, so the probe/chunk
     // pipeline below does not apply: fetch the manifest, walk its
     // segments, concatenate. Same slot, same limiter, same events.
-    let media_kind = state.download.lock().unwrap().media;
+    let (media_kind, dispatch_url) = {
+        let d = state.download.lock().unwrap();
+        (d.media, d.url.clone())
+    };
     if media_kind == Some(MediaKind::Hls) {
         run_hls_download(
             ctx.clone(),
@@ -265,6 +268,14 @@ pub async fn run_download(ctx: Arc<RunContext>, state: Arc<TaskState>) {
         )
         .await;
         return;
+    }
+    // A dropped local file (`file://` URL) is copied into the download
+    // folder. The HTTP probe/chunk pipeline does not apply.
+    if media_kind.is_none() {
+        if let Some(source) = crate::model::file_url_path(&dispatch_url) {
+            run_local_copy(ctx.clone(), state.clone(), source, id.clone()).await;
+            return;
+        }
     }
 
     // Plan on a local clone so the (std) mutex guard is never held across an await.
@@ -672,6 +683,266 @@ pub async fn run_download(ctx: Arc<RunContext>, state: Arc<TaskState>) {
     }
 }
 
+// ─── Local file import ──────────────────────────────────────────
+//
+// A `file://` URL is a file the user dragged into the window from
+// another app. "Downloading" it means copying it into the download
+// folder: same `.part` + atomic-rename contract, same limiter and
+// pause/cancel flags, same events as an HTTP transfer.
+
+/// Copy a local file into the row's `save_path`.
+///
+/// The destination path was chosen (and collision-suffixed) by
+/// `add_local_files` before the row was queued. An existing `.part`
+/// is truncated: a local source can change between runs and resuming
+/// from a stale offset would silently splice two different versions.
+async fn run_local_copy(
+    ctx: Arc<RunContext>,
+    state: Arc<TaskState>,
+    source: std::path::PathBuf,
+    id: String,
+) {
+    let control = Arc::clone(&state.control);
+    let meta = match tokio::fs::metadata(&source).await {
+        Ok(meta) => meta,
+        Err(e) => {
+            return task_fail(
+                &ctx,
+                &state,
+                &id,
+                format!("could not read the local file {}: {e}", source.display()),
+            )
+        }
+    };
+    if !meta.is_file() {
+        return task_fail(
+            &ctx,
+            &state,
+            &id,
+            format!("{} is not a regular file", source.display()),
+        );
+    }
+    let total = meta.len();
+
+    let (save_path, part_path, per_download_limit) = {
+        let mut d = state.download.lock().unwrap();
+        d.total_size = Some(total);
+        d.downloaded = 0;
+        d.chunks = vec![ChunkState {
+            index: 0,
+            start: 0,
+            end: total.saturating_sub(1),
+            downloaded: 0,
+        }];
+        d.can_resume = false;
+        d.error = None;
+        (d.save_path.clone(), d.part_path(), d.speed_limit.unwrap_or(0))
+    };
+    let limiter = Arc::new(CombinedLimiter::from_shared(
+        ctx.global_limiter.global_bucket(),
+        per_download_limit,
+    ));
+
+    let mut reader = match tokio::fs::File::open(&source).await {
+        Ok(file) => file,
+        Err(e) => {
+            return task_fail(
+                &ctx,
+                &state,
+                &id,
+                format!("could not open {}: {e}", source.display()),
+            )
+        }
+    };
+    let mut writer = match tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&part_path)
+        .await
+    {
+        Ok(file) => file,
+        Err(e) => {
+            return task_fail(
+                &ctx,
+                &state,
+                &id,
+                format!("could not create {}: {e}", part_path.display()),
+            )
+        }
+    };
+
+    {
+        let mut d = state.download.lock().unwrap();
+        d.status = DownloadStatus::Downloading;
+        ctx.emit(DownloadEvent::StatusChanged(d.clone()));
+        let _ = ctx.storage.save_download(&d);
+    }
+
+    const COPY_BUF: usize = 256 * 1024;
+    let mut buf = vec![0u8; COPY_BUF];
+    let mut downloaded = 0u64;
+    let mut canceled = false;
+    let mut error: Option<String> = None;
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_flush = Instant::now() - Duration::from_secs(1);
+    let mut unflushed: u64 = 0;
+
+    loop {
+        if control.wait_while_paused().await {
+            canceled = true;
+            break;
+        }
+        if control.is_canceled() {
+            canceled = true;
+            break;
+        }
+        let n = match reader.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                error = Some(format!("could not read {}: {e}", source.display()));
+                break;
+            }
+        };
+        limiter.acquire(n as u64).await;
+        if control.is_canceled() {
+            canceled = true;
+            break;
+        }
+        if let Err(e) = writer.write_all(&buf[..n]).await {
+            error = Some(format!("could not write {}: {e}", part_path.display()));
+            break;
+        }
+        downloaded += n as u64;
+        unflushed = unflushed.saturating_add(n as u64);
+        {
+            let mut d = state.download.lock().unwrap();
+            d.downloaded = downloaded;
+            if let Some(chunk) = d.chunks.get_mut(0) {
+                chunk.downloaded = downloaded;
+            }
+        }
+        let now = Instant::now();
+        if now.duration_since(last_emit) >= Duration::from_millis(150) {
+            last_emit = now;
+            let d = state.download.lock().unwrap();
+            ctx.emit(DownloadEvent::Progress(d.clone()));
+        }
+        if now.duration_since(last_flush) >= PROGRESS_FLUSH_INTERVAL
+            || unflushed >= PROGRESS_FLUSH_BYTES
+        {
+            last_flush = now;
+            unflushed = 0;
+            let d = state.download.lock().unwrap();
+            let _ = ctx.storage.save_download(&d);
+        }
+    }
+
+    // A short read means the source shrank or changed under us. Copying
+    // a prefix and calling it complete would be a corrupt import.
+    if error.is_none() && !canceled && !control.is_removed() && downloaded != total {
+        error = Some(format!(
+            "the source file changed while it was being copied (read {downloaded} of {total} B)"
+        ));
+    }
+    if let Err(e) = writer.flush().await {
+        if error.is_none() && !canceled && !control.is_removed() {
+            error = Some(format!("could not flush {}: {e}", part_path.display()));
+        }
+    }
+    drop(writer);
+
+    // ---- finalize ----
+    if state.control.is_removed() {
+        ctx.scheduler.release_download_state(&id);
+        return;
+    }
+    if canceled {
+        let mut d = state.download.lock().unwrap();
+        d.status = DownloadStatus::Canceled;
+        let _ = ctx.storage.save_download(&d);
+        ctx.emit(DownloadEvent::StatusChanged(d.clone()));
+        drop(d);
+        ctx.scheduler.release_download_state(&id);
+        return;
+    }
+    if let Some(err) = error {
+        let mut d = state.download.lock().unwrap();
+        d.status = DownloadStatus::Error;
+        d.error = Some(err.clone());
+        let _ = ctx.storage.mark_error(&id, &err);
+        ctx.emit(DownloadEvent::Error(d.clone()));
+        drop(d);
+        ctx.scheduler.release_download_state(&id);
+        return;
+    }
+
+    // Checksum, when the caller asked for one (same contract as HTTP).
+    let checksum = state.download.lock().unwrap().checksum.clone();
+    if let Some(cs) = checksum {
+        let verified: Result<(), String> = match ChecksumAlgorithm::parse(&cs.algorithm) {
+            Some(algo) => match file_digest(&part_path, algo) {
+                Ok(actual) if actual.eq_ignore_ascii_case(cs.expected.trim()) => Ok(()),
+                Ok(actual) => Err(format!("checksum mismatch (got {actual})")),
+                Err(e) => Err(format!("checksum read failed: {e}")),
+            },
+            None => Err(format!(
+                "unsupported checksum algorithm: {} (supported: md5, sha1, sha256, sha512)",
+                cs.algorithm
+            )),
+        };
+        if let Err(msg) = verified {
+            let mut d = state.download.lock().unwrap();
+            d.status = DownloadStatus::Error;
+            d.error = Some(msg.clone());
+            let _ = ctx.storage.mark_error(&id, &msg);
+            ctx.emit(DownloadEvent::Error(d.clone()));
+            drop(d);
+            ctx.scheduler.release_download_state(&id);
+            return;
+        }
+    }
+
+    if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
+        return task_fail(
+            &ctx,
+            &state,
+            &id,
+            format!(
+                "could not move {} to {}: {e}",
+                part_path.display(),
+                save_path.display()
+            ),
+        );
+    }
+
+    {
+        let mut d = state.download.lock().unwrap();
+        d.downloaded = total;
+        d.total_size = Some(total);
+        if let Some(chunk) = d.chunks.get_mut(0) {
+            chunk.downloaded = total;
+        }
+        d.can_resume = false;
+        d.status = DownloadStatus::Completed;
+        d.finished_at = Some(chrono::Utc::now());
+        d.error = None;
+        let _ = ctx.storage.save_download(&d);
+        let _ = ctx.storage.add_history(
+            Some(&id),
+            &d.url,
+            &d.filename,
+            d.total_size,
+            &d.finished_at.unwrap().to_rfc3339(),
+            d.category.as_deref(),
+            None,
+        );
+        ctx.emit(DownloadEvent::Completed(d.clone()));
+    }
+    ctx.scheduler.release_download_state(&id);
+}
+
 // ─── HLS / DASH ─────────────────────────────────────────────────
 //
 // A `.m3u8` / `.mpd` grab used to download the manifest itself — a few
@@ -770,9 +1041,11 @@ async fn hls_fetch_text(
         .map_err(|e| format!("could not read the playlist: {e}"))
 }
 
-/// Terminal state for the HLS path. Mirrors the finalize block of
-/// `run_download` (removed ⇒ say nothing, cancel ⇒ Canceled, else Error).
-fn hls_fail(ctx: &RunContext, state: &TaskState, id: &str, message: String) {
+/// Terminal state for a background task that is not the chunk pipeline
+/// (HLS/DASH manifest or local-file import). Mirrors the finalize block
+/// of `run_download` (removed ⇒ say nothing, cancel ⇒ Canceled, else
+/// Error).
+fn task_fail(ctx: &RunContext, state: &TaskState, id: &str, message: String) {
     if state.control.is_removed() {
         ctx.scheduler.release_download_state(id);
         return;
@@ -791,7 +1064,7 @@ fn hls_fail(ctx: &RunContext, state: &TaskState, id: &str, message: String) {
     ctx.scheduler.release_download_state(id);
 }
 
-fn hls_canceled(ctx: &RunContext, state: &TaskState, id: &str) {
+fn task_canceled(ctx: &RunContext, state: &TaskState, id: &str) {
     if state.control.is_removed() {
         ctx.scheduler.release_download_state(id);
         return;
@@ -1670,15 +1943,15 @@ async fn run_hls_download(
     // ---- 1. Read the playlist (following one master hop) ----
     let text = match hls_fetch_text(&client, &url, &headers, auth.as_ref()).await {
         Ok(text) => text,
-        Err(e) => return hls_fail(&ctx, &state, &id, e),
+        Err(e) => return task_fail(&ctx, &state, &id, e),
     };
     let base = match url::Url::parse(&url) {
         Ok(base) => base,
-        Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid playlist URL: {e}")),
+        Err(e) => return task_fail(&ctx, &state, &id, format!("invalid playlist URL: {e}")),
     };
     let playlist = match crate::hls::parse(&text, &base) {
         Ok(playlist) => playlist,
-        Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
+        Err(e) => return task_fail(&ctx, &state, &id, e.to_string()),
     };
 
     let (video_url, video_text, audio_url) = match playlist {
@@ -1687,7 +1960,7 @@ async fn run_hls_download(
             renditions,
         } => {
             let Some(best) = crate::hls::best_variant(&variants) else {
-                return hls_fail(&ctx, &state, &id, "the playlist lists no variants".into());
+                return task_fail(&ctx, &state, &id, "the playlist lists no variants".into());
             };
             let audio_url = crate::hls::separate_audio_for(best, &renditions)
                 .and_then(|rendition| rendition.uri.clone());
@@ -1695,7 +1968,7 @@ async fn run_hls_download(
             let variant_text =
                 match hls_fetch_text(&client, &variant_url, &headers, auth.as_ref()).await {
                     Ok(text) => text,
-                    Err(e) => return hls_fail(&ctx, &state, &id, e),
+                    Err(e) => return task_fail(&ctx, &state, &id, e),
                 };
             (variant_url, variant_text, audio_url)
         }
@@ -1712,7 +1985,7 @@ async fn run_hls_download(
     .await
     {
         Ok(prepared) => prepared,
-        Err(e) => return hls_fail(&ctx, &state, &id, e),
+        Err(e) => return task_fail(&ctx, &state, &id, e),
     };
 
     let audio = match audio_url {
@@ -1720,13 +1993,13 @@ async fn run_hls_download(
             let audio_text =
                 match hls_fetch_text(&client, &audio_url, &headers, auth.as_ref()).await {
                     Ok(text) => text,
-                    Err(e) => return hls_fail(&ctx, &state, &id, e),
+                    Err(e) => return task_fail(&ctx, &state, &id, e),
                 };
             match hls_prepare_media(&client, &audio_url, &audio_text, &headers, auth.as_ref())
                 .await
             {
                 Ok(prepared) => Some((audio_url, prepared)),
-                Err(e) => return hls_fail(&ctx, &state, &id, e),
+                Err(e) => return task_fail(&ctx, &state, &id, e),
             }
         }
         None => None,
@@ -1739,7 +2012,7 @@ async fn run_hls_download(
 
     if let Some((audio_url, _)) = &audio {
         if crate::media::which("ffmpeg").is_none() {
-            return hls_fail(
+            return task_fail(
                 &ctx,
                 &state,
                 &id,
@@ -1787,8 +2060,8 @@ async fn run_hls_download(
         .await
         {
             Ok(()) => {}
-            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
-            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+            Err(StreamError::Canceled) => return task_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return task_fail(&ctx, &state, &id, e),
         }
 
         if state.control.is_removed() {
@@ -1796,7 +2069,7 @@ async fn run_hls_download(
             return;
         }
         if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
-            return hls_fail(
+            return task_fail(
                 &ctx,
                 &state,
                 &id,
@@ -1878,8 +2151,8 @@ async fn run_hls_download(
         .await
         {
             Ok(()) => {}
-            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
-            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+            Err(StreamError::Canceled) => return task_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return task_fail(&ctx, &state, &id, e),
         }
     }
     if state.control.is_removed() {
@@ -1889,7 +2162,7 @@ async fn run_hls_download(
     let (final_path, final_size) =
         match merge_audio_video(&video_part, &audio_part, &save_path).await {
             Ok(result) => result,
-            Err(e) => return hls_fail(&ctx, &state, &id, e),
+            Err(e) => return task_fail(&ctx, &state, &id, e),
         };
     for path in [
         &video_part,
@@ -1964,15 +2237,15 @@ async fn run_dash_download(
 
     let text = match hls_fetch_text(&client, &url, &headers, auth.as_ref()).await {
         Ok(text) => text,
-        Err(e) => return hls_fail(&ctx, &state, &id, e),
+        Err(e) => return task_fail(&ctx, &state, &id, e),
     };
     let base = match url::Url::parse(&url) {
         Ok(base) => base,
-        Err(e) => return hls_fail(&ctx, &state, &id, format!("invalid manifest URL: {e}")),
+        Err(e) => return task_fail(&ctx, &state, &id, format!("invalid manifest URL: {e}")),
     };
     let manifest = match crate::dash::parse(&text, &base) {
         Ok(manifest) => manifest,
-        Err(e) => return hls_fail(&ctx, &state, &id, e.to_string()),
+        Err(e) => return task_fail(&ctx, &state, &id, e.to_string()),
     };
     let selection = manifest.select();
     let tracks: Vec<&crate::dash::Track> = [selection.video, selection.audio]
@@ -1980,7 +2253,7 @@ async fn run_dash_download(
         .flatten()
         .collect();
     if tracks.is_empty() {
-        return hls_fail(
+        return task_fail(
             &ctx,
             &state,
             &id,
@@ -1988,7 +2261,7 @@ async fn run_dash_download(
         );
     }
     if tracks.len() == 2 && crate::media::which("ffmpeg").is_none() {
-        return hls_fail(
+        return task_fail(
             &ctx,
             &state,
             &id,
@@ -2024,15 +2297,15 @@ async fn run_dash_download(
         .await
         {
             Ok(()) => {}
-            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
-            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+            Err(StreamError::Canceled) => return task_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return task_fail(&ctx, &state, &id, e),
         }
         if state.control.is_removed() {
             ctx.scheduler.release_download_state(&id);
             return;
         }
         if let Err(e) = tokio::fs::rename(&part_path, &save_path).await {
-            return hls_fail(
+            return task_fail(
                 &ctx,
                 &state,
                 &id,
@@ -2078,8 +2351,8 @@ async fn run_dash_download(
         .await
         {
             Ok(()) => {}
-            Err(StreamError::Canceled) => return hls_canceled(&ctx, &state, &id),
-            Err(StreamError::Fatal(e)) => return hls_fail(&ctx, &state, &id, e),
+            Err(StreamError::Canceled) => return task_canceled(&ctx, &state, &id),
+            Err(StreamError::Fatal(e)) => return task_fail(&ctx, &state, &id, e),
         }
     }
     if state.control.is_removed() {
@@ -2089,7 +2362,7 @@ async fn run_dash_download(
     let (final_path, final_size) =
         match merge_audio_video(&video_part, &audio_part, &save_path).await {
             Ok(result) => result,
-            Err(e) => return hls_fail(&ctx, &state, &id, e),
+            Err(e) => return task_fail(&ctx, &state, &id, e),
         };
     for path in [
         &video_part,

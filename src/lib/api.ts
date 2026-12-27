@@ -67,6 +67,22 @@ export function addDownload(opts: {
  });
 }
 
+export interface LocalImportResult {
+ added: Download[];
+ /** Reasons the remaining dropped entries were skipped. */
+ errors: string[];
+}
+
+/**
+ * Queue local files dropped from another app. Each entry may be a
+ * `file://` URL or an absolute OS path; the engine copies the file into
+ * the default download folder (same `.part` + rename contract as an
+ * HTTP download).
+ */
+export function addLocalFiles(paths: string[]): Promise<LocalImportResult> {
+ return invoke("add_local_files", { paths });
+}
+
 export function listDownloads(): Promise<Download[]> {
  return invoke("list_downloads");
 }

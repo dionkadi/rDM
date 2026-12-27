@@ -132,6 +132,135 @@ pub async fn add_download(
     Ok(d)
 }
 
+/// What `add_local_files` managed to queue from one drop.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalImportResult {
+    pub added: Vec<Download>,
+    /// Human-readable reasons the remaining entries were skipped.
+    pub errors: Vec<String>,
+}
+
+/// Queue local files dropped from another application.
+///
+/// Each entry may be a `file://` URL or an absolute path. The engine
+/// copies it into the default download folder (`task::run_local_copy`);
+/// entries that are missing, relative, or not regular files are
+/// reported per path instead of failing the whole drop.
+#[tauri::command]
+pub async fn add_local_files(
+    state: State<'_, DownloadManager>,
+    paths: Vec<String>,
+) -> Result<LocalImportResult, String> {
+    let dir = state.save_dir_for(None);
+    let mut added = Vec::new();
+    let mut errors = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut reserved = std::collections::HashSet::new();
+
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        return Err(format!(
+            "could not create the download folder {}: {e}",
+            dir.display()
+        ));
+    }
+
+    for raw in paths {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let Some(path) = dm_engine::model::resolve_local_source(raw) else {
+            errors.push(format!("not a local file: {raw}"));
+            continue;
+        };
+        let path = match std::path::absolute(&path) {
+            Ok(path) => path,
+            Err(e) => {
+                errors.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        };
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        match tokio::fs::metadata(&path).await {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                errors.push(format!("{} is not a regular file", path.display()));
+                continue;
+            }
+            Err(e) => {
+                errors.push(format!("{}: {e}", path.display()));
+                continue;
+            }
+        }
+        let Some(source) = dm_engine::model::file_url_for_path(&path) else {
+            errors.push(format!(
+                "could not encode {} as a file URL",
+                path.display()
+            ));
+            continue;
+        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            errors.push(format!("{} has no usable file name", path.display()));
+            continue;
+        };
+        let save_path = unique_save_path(&dir, name, &mut reserved);
+        let mut d = Download::new(source);
+        d.filename = save_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(name)
+            .to_string();
+        d.save_path = save_path;
+        d.can_resume = false;
+        state.add(d.clone());
+        added.push(d);
+    }
+    Ok(LocalImportResult { added, errors })
+}
+
+/// Pick a destination name that does not collide with an existing file,
+/// an in-flight `.part`, or another file from the same drop.
+fn unique_save_path(
+    dir: &std::path::Path,
+    filename: &str,
+    reserved: &mut std::collections::HashSet<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    let free = |candidate: &std::path::Path, reserved: &std::collections::HashSet<_>| {
+        if candidate.exists() || reserved.contains(candidate) {
+            return false;
+        }
+        let mut part = candidate.as_os_str().to_os_string();
+        part.push(".part");
+        !std::path::PathBuf::from(part).exists()
+    };
+    let direct = dir.join(filename);
+    if free(&direct, reserved) {
+        reserved.insert(direct.clone());
+        return direct;
+    }
+    let path = std::path::Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("download");
+    let ext = path.extension().and_then(|e| e.to_str());
+    for n in 1u64.. {
+        let name = match ext {
+            Some(ext) => format!("{stem} ({n}).{ext}"),
+            None => format!("{stem} ({n})"),
+        };
+        let candidate = dir.join(name);
+        if free(&candidate, reserved) {
+            reserved.insert(candidate.clone());
+            return candidate;
+        }
+    }
+    unreachable!("an unnamed free path exists after u64::MAX attempts")
+}
+
 /// Snapshot of all in-memory downloads.
 #[tauri::command]
 pub fn list_downloads(state: State<'_, DownloadManager>) -> Vec<Download> {
@@ -909,4 +1038,37 @@ pub async fn open_folder(
             .map_err(|e| format!("opener failed: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unique_save_path;
+    use std::collections::HashSet;
+
+    #[test]
+    fn unique_save_path_suffixes_existing_files_and_same_drop_collisions() {
+        let dir = std::env::temp_dir().join(format!(
+            "dm_unique_path_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.zip"), b"x").unwrap();
+
+        let mut reserved = HashSet::new();
+        let first = unique_save_path(&dir, "a.zip", &mut reserved);
+        let second = unique_save_path(&dir, "a.zip", &mut reserved);
+        assert_eq!(first.file_name().unwrap(), "a (1).zip");
+        assert_eq!(second.file_name().unwrap(), "a (2).zip");
+
+        // A free name is used as-is, then the next file from the same
+        // drop (before anything exists on disk) gets a suffix.
+        let mut reserved = HashSet::new();
+        let first_free = unique_save_path(&dir, "b.zip", &mut reserved);
+        let again = unique_save_path(&dir, "b.zip", &mut reserved);
+        assert_eq!(first_free.file_name().unwrap(), "b.zip");
+        assert_eq!(again.file_name().unwrap(), "b (1).zip");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

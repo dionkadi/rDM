@@ -32,7 +32,7 @@ These are the ones users will hit the first day and notice as missing.
 - [ ] **Clipboard / drag-and-drop URL capture**
   - [x] Multiple URLs in one paste (whitespace/newline split, dedupe, batch-add) *(composer, clipboard monitor and window drop share `splitUrls()` in `src/lib/utils/formatters.ts`: whitespace/newline separated, duplicates removed, non-URL tokens ignored; the composer queues every URL and keeps only the rejected ones for retry; checksum stays single-URL. `test/formatters.test.mjs` covers the parser.)*
   - [ ] Drop a torrent/magnet URL handler (v1: clear error)
-  - [ ] Drag a file URL from another app
+  - [x] Drag a file URL from another app *(a dropped local file — `file://` URI, absolute path, or Tauri's native file drop — is imported into the default download folder by `add_local_files` + `task::run_local_copy`: `.part` + atomic rename, pause/cancel, rate limit, progress persistence, checksum verification and history, same as an HTTP download; collisions get `name (n).ext`. Local `.m3u8`/`.mpd` names are copied verbatim, never parsed as manifests.)*
 
 ---
 
