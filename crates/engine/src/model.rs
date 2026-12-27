@@ -491,6 +491,43 @@ pub struct Category {
     pub directory: PathBuf,
 }
 
+/// One time-of-day bandwidth window.
+///
+/// The window is half-open `[start, end)` in **local time**. A window
+/// that wraps midnight (`start > end`, e.g. 22:00 → 06:00) covers both
+/// ends. `start == end` means the whole day, which is how "always use
+/// this cap" is expressed without a separate toggle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BandwidthSchedule {
+    /// `(hour, minute)`; hour 24 is accepted for an end of `24:00`.
+    pub start: (u8, u8),
+    pub end: (u8, u8),
+    /// Cap in bytes/sec while the window is active; `None` = unlimited.
+    pub limit: Option<u64>,
+}
+
+fn minute_of_day(t: (u8, u8)) -> u32 {
+    ((t.0 as u32) * 60 + t.1 as u32).min(1440)
+}
+
+impl BandwidthSchedule {
+    fn covers(&self, minute: u32) -> bool {
+        let start = minute_of_day(self.start);
+        let end = minute_of_day(self.end);
+        let minute = minute.min(1439);
+        if start == end {
+            // An equal pair is a full-day window.
+            return true;
+        }
+        if start < end {
+            minute >= start && minute < end
+        } else {
+            minute >= start || minute < end
+        }
+    }
+}
+
 /// Proxy policy for downloads. Serialised as a camelCase string on the wire
 /// so the frontend can drive it directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +576,12 @@ pub struct Settings {
     pub schedule_enabled: bool,
     pub schedule_start: (u8, u8),
     pub schedule_end: (u8, u8),
+    /// Time-of-day global bandwidth caps (local time). While a window is
+    /// active its cap replaces `speed_limit_global`; overlapping windows
+    /// use the most restrictive cap; outside every window the base global
+    /// cap applies. An active window with `limit: None` is unlimited.
+    #[serde(default)]
+    pub bandwidth_schedules: Vec<BandwidthSchedule>,
 }
 
 impl Settings {
@@ -576,6 +619,7 @@ impl Default for Settings {
             schedule_enabled: false,
             schedule_start: (0, 0),
             schedule_end: (23, 59),
+            bandwidth_schedules: Vec::new(),
         }
     }
 }
@@ -584,13 +628,24 @@ impl Settings {
     /// `true` when downloads are currently allowed to run.
     ///
     /// When scheduling is disabled this is always `true`. Otherwise the current
-    /// time (UTC) is tested against the inclusive `schedule_start`..=`schedule_end`
-    /// window, which may wrap past midnight (e.g. `22:00`–`06:00`).
+    /// time is tested against the inclusive `schedule_start`..=`schedule_end`
+    /// window, which may wrap past midnight (e.g. `22:00`–`06:00`). This
+    /// method reads the wall-clock components of the `DateTime` it is given;
+    /// the scheduler passes local time (see [`Self::in_schedule_window_local`]).
     pub fn in_schedule_window(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.window_contains(now.hour() as u32 * 60 + now.minute() as u32)
+    }
+
+    /// The schedule window tested against a local clock — what the
+    /// manager's scheduler loop uses, so "22:00" means the user's 22:00.
+    pub fn in_schedule_window_local(&self, now: chrono::DateTime<chrono::Local>) -> bool {
+        self.window_contains(now.hour() as u32 * 60 + now.minute() as u32)
+    }
+
+    fn window_contains(&self, now_min: u32) -> bool {
         if !self.schedule_enabled {
             return true;
         }
-        let now_min = now.hour() as u32 * 60 + now.minute() as u32;
         let start_min = self.schedule_start.0 as u32 * 60 + self.schedule_start.1 as u32;
         let end_min = self.schedule_end.0 as u32 * 60 + self.schedule_end.1 as u32;
         if start_min <= end_min {
@@ -599,6 +654,43 @@ impl Settings {
             // Window wraps past midnight.
             now_min >= start_min || now_min <= end_min
         }
+    }
+
+    /// Effective global cap for a local minute-of-day.
+    ///
+    /// With no active bandwidth window this is the normal global cap.
+    /// Once at least one window is active, the window(s) take over: the
+    /// most restrictive `Some(limit)` wins, and if every active window is
+    /// `None` the cap is unlimited (a scheduled "free window" overrides a
+    /// base global limit). Per-download caps still apply on top of this
+    /// through the combined limiter.
+    pub fn effective_global_limit_at(&self, minute: u32) -> Option<u64> {
+        let active: Vec<&BandwidthSchedule> = self
+            .bandwidth_schedules
+            .iter()
+            .filter(|s| s.covers(minute))
+            .collect();
+        if active.is_empty() {
+            return self.speed_limit_global;
+        }
+        active.iter().filter_map(|s| s.limit).min()
+    }
+
+    /// Effective global cap for a local clock value.
+    pub fn effective_global_limit(
+        &self,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Option<u64> {
+        self.effective_global_limit_at(now.hour() as u32 * 60 + now.minute() as u32)
+    }
+
+    /// Effective global cap right now (local time).
+    pub fn effective_global_limit_now(&self) -> Option<u64> {
+        let minute = {
+            let now = chrono::Local::now();
+            now.hour() as u32 * 60 + now.minute() as u32
+        };
+        self.effective_global_limit_at(minute)
     }
 }
 
@@ -812,5 +904,53 @@ mod tests {
         assert_eq!(d.media, None, "a local .m3u8 is a file to copy, not a playlist");
         assert_eq!(d.filename, "show.m3u8");
         assert_eq!(d.save_path, PathBuf::from("/downloads/show.m3u8"));
+    }
+
+    #[test]
+    fn bandwidth_windows_override_the_base_limit_with_the_strictest_active_cap() {
+        let mut s = Settings::default();
+        s.speed_limit_global = Some(777);
+        s.bandwidth_schedules = vec![
+            BandwidthSchedule { start: (18, 0), end: (24, 0), limit: Some(100) },
+            BandwidthSchedule { start: (22, 0), end: (6, 0), limit: Some(50) },
+            BandwidthSchedule { start: (0, 0), end: (9, 0), limit: None },
+        ];
+        assert_eq!(s.effective_global_limit_at(12 * 60), Some(777), "gap keeps the base limit");
+        assert_eq!(s.effective_global_limit_at(17 * 60 + 59), Some(777));
+        assert_eq!(s.effective_global_limit_at(18 * 60), Some(100), "window opens inclusively");
+        assert_eq!(s.effective_global_limit_at(23 * 60), Some(50), "overlap → strictest");
+        assert_eq!(s.effective_global_limit_at(5 * 60), Some(50), "overnight window");
+        assert_eq!(
+            s.effective_global_limit_at(8 * 60),
+            None,
+            "an active unlimited window overrides the base limit"
+        );
+    }
+
+    #[test]
+    fn bandwidth_window_with_equal_ends_is_all_day() {
+        let mut s = Settings::default();
+        s.speed_limit_global = Some(999);
+        s.bandwidth_schedules = vec![BandwidthSchedule {
+            start: (7, 0),
+            end: (7, 0),
+            limit: Some(10),
+        }];
+        for minute in [0, 7 * 60, 12 * 60, 23 * 60 + 59] {
+            assert_eq!(s.effective_global_limit_at(minute), Some(10), "minute {minute}");
+        }
+    }
+
+    #[test]
+    fn bandwidth_schedules_default_to_empty_when_missing_from_old_settings() {
+        let old = r#"{
+            "maxConcurrentDownloads": 3, "connectionsPerDownload": 8,
+            "defaultDirectory": "/tmp", "speedLimitGlobal": null, "categories": [],
+            "proxy": null, "clipboardMonitor": true, "closeToTray": true,
+            "scheduleEnabled": false, "scheduleStart": [0, 0], "scheduleEnd": [23, 59]
+        }"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert!(s.bandwidth_schedules.is_empty());
+        assert_eq!(s.speed_limit_global, None);
     }
 }

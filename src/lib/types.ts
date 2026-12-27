@@ -106,6 +106,18 @@ export interface Settings {
  scheduleEnabled: boolean;
  scheduleStart: [number, number];
  scheduleEnd: [number, number];
+ /** Local-time global bandwidth windows; active windows override speedLimitGlobal. */
+ bandwidthSchedules: BandwidthSchedule[];
+}
+
+/** One time-of-day bandwidth window (`start == end` means all day). */
+export interface BandwidthSchedule {
+ /** Inclusive start, `[hour, minute]` local time. */
+ start: [number, number];
+ /** Exclusive end, `[hour, minute]` local time; hour 24 means midnight. */
+ end: [number, number];
+ /** Cap in bytes/sec while active; null = unlimited. */
+ limit: number | null;
 }
 
 // Payload for the `captured` variant of `FrontendEvent`. Sent

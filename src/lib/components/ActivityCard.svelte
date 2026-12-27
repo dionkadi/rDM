@@ -1,8 +1,33 @@
 <script lang="ts">
+  import { onDestroy, onMount } from "svelte";
   import { aggregateSpeed, counts, totalDownloaded } from "../stores/downloads";
   import { globalSpeedLimitLabel } from "../stores/ui";
+  import { settings, speedLimitLabel } from "../stores/settings";
+  import {
+    currentMinuteOfDay,
+    effectiveGlobalLimit,
+    scheduleCovers,
+  } from "../utils/schedule";
   import { fmtBytes, fmtRate } from "../utils/formatters";
   import Sparkline from "./Sparkline.svelte";
+
+  let nowMinute = currentMinuteOfDay();
+  let clock: ReturnType<typeof setInterval> | null = null;
+  onMount(() => {
+    clock = setInterval(() => {
+      nowMinute = currentMinuteOfDay();
+    }, 30_000);
+  });
+  onDestroy(() => {
+    if (clock) clearInterval(clock);
+  });
+
+  $: windows = $settings?.bandwidthSchedules ?? [];
+  $: effectiveLimit = $settings
+    ? effectiveGlobalLimit($settings.speedLimitGlobal, windows, nowMinute)
+    : null;
+  $: speedLimitText = $settings ? speedLimitLabel(effectiveLimit) : $globalSpeedLimitLabel;
+  $: scheduledNow = windows.some((w) => scheduleCovers(w, nowMinute));
 </script>
 
 <section class="activity glass-card" aria-label="Transfer activity">
@@ -66,7 +91,12 @@
     </div>
     <div class="metric">
       <span class="k">Speed limit</span>
-      <span class="v numeric">{$globalSpeedLimitLabel}</span>
+      <span
+        class="v numeric"
+        title={scheduledNow ? "A bandwidth schedule window is active" : undefined}
+      >
+        {speedLimitText}{#if scheduledNow}<span class="scheduled-tag">{" · scheduled"}</span>{/if}
+      </span>
     </div>
     <div class="metric">
       <span class="k">Completed</span>
@@ -221,6 +251,12 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .scheduled-tag {
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 600;
   }
 
   @keyframes breathe {

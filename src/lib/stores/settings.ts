@@ -45,6 +45,10 @@ function previewSettings(): Settings {
     scheduleEnabled: false,
     scheduleStart: [22, 0],
     scheduleEnd: [6, 0],
+    bandwidthSchedules: [
+      { start: [18, 0], end: [24, 0], limit: 100 * 1024 * 1024 },
+      { start: [0, 0], end: [9, 0], limit: null },
+    ],
   };
 }
 

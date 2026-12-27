@@ -6,15 +6,16 @@ A cross-platform, IDM-style download manager built with **Tauri 2 (Rust + WebVie
 
 - **Segmented / resumable downloads** — HTTP Range requests, up to 8 connections per file (configurable), automatic resume across restarts.
 - **Global + per-download speed caps** — token-bucket rate limiting (more-restrictive bucket wins).
-- **HLS / DASH media grabbing** — a grabbed `.m3u8` downloads as the video it points to (variant selection, parallel in-order segments, per-segment AES-128, optional ffmpeg remux), and a DASH video+audio `.m4s` pair merges into one playable file (ffmpeg, ffprobe-verified).
+- **HLS / DASH media grabbing** — a grabbed `.m3u8` or `.mpd` downloads as the video it points to (variant/representation selection, parallel in-order segments, per-segment AES-128, SegmentTemplate/SegmentList/SegmentBase, optional ffmpeg remux). Separate video+audio tracks (DASH representations or an HLS audio rendition) are muxed into one playable file (ffmpeg, ffprobe-verified); DRM and SAMPLE-AES are refused with a reason.
 - **Checksum verification** — MD5 / SHA-1 / SHA-256 / SHA-512, with tool-compatible digest spellings (`md5sum`, `.sha256` listings, …).
 - **IDM-style capture confirmation** — every browser capture lands in a dialog (filename, save dir, page Referer / User-Agent prefilled); nothing downloads until you confirm.
-- **Schedule window** — park downloads outside the configured time range; auto-promote when it opens.
+- **Schedule window & bandwidth schedule** — park downloads outside the configured local-time window; override the global speed cap in time-of-day windows (e.g. 18:00–24:00 → 100 MB/s, 00:00–09:00 → unlimited).
 - **Categories** — auto-route by extension (Videos, Music, Documents, …) into per-category folders.
 - **Browser integration** — MV3 extension grabs media URLs from pages and hands them to DM.
 - **Native messaging shim** — separate `dm-native-host` binary, no Tauri runtime required.
 - **System tray** with show / hide / quit; clipboard URL monitor; drag-and-drop; launch at login.
 - **Bulk select & actions**, keyboard reorder (Alt+↑/↓), mirror failover, per-download auth/cookie import.
+- **History view** — completed downloads stay in the sidebar archive with a "download again" button; dropping a local file imports it into the download folder.
 - **SQLite persistence** (bundled, no system dep) of downloads, history, categories, settings.
 - **Cross-platform** — Linux, macOS, Windows. A single ~26 MB Linux binary linking to `webkit2gtk-4.1`.
 

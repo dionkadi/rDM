@@ -46,7 +46,7 @@ These are the ones users will hit the first day and notice as missing.
 - [ ] **Post-processing hooks** — extract archives (`unrar` / `unzip` / `sevenz-rust`), move to category, run user-defined script (timeout, captured stdout/stderr), optional `clamscan` integration. Persist post-processing state so a crash mid-extract doesn't restart the whole 30 GB archive.
 - [ ] **Mirror / server selection UI** — show "Tried: 3 servers, used: mirror-2.kernel.org" in row expanded panel, "force re-download from primary mirror" action.
 - [ ] **Smart categories + per-category rules** — extension / URL regex / domain / content-type → category, `CategoryRule` table in SQLite, evaluate at `add_download` time, drag-reorder rules.
-- [ ] **Bandwidth scheduling** — time-based bandwidth caps ("18:00–24:00 → 100 MB/s, 00:00–09:00 → unlimited"), one more table + one `update_settings` line.
+- [x] **Bandwidth scheduling** — time-based bandwidth caps ("18:00–24:00 → 100 MB/s, 00:00–09:00 → unlimited"), one more table + one `update_settings` line. *(`Settings.bandwidthSchedules` holds local-time windows `[start, end)` with a bytes/sec cap or unlimited; active windows override `speedLimitGlobal`, overlapping windows use the strictest cap, an active unlimited window overrides a base cap, and outside every window the base limit applies. The engine applies the effective rate at init, on settings/limit changes and on the 15 s schedule tick (`refresh_bandwidth_schedule`); the Schedule tab edits the windows and shows the current effective cap, and the Activity card marks a scheduled cap. The existing timed-download window now also uses local time. `test/schedule.test.mjs` mirrors the rules.)*
 
 ---
 

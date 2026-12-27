@@ -124,7 +124,10 @@ impl DownloadManager {
             settings.max_concurrent_downloads,
             settings.connections_per_download,
         );
-        let global_limiter = Arc::new(CombinedLimiter::new(settings.speed_limit_global.unwrap_or(0), 0));
+        let global_limiter = Arc::new(CombinedLimiter::new(
+            settings.effective_global_limit_now().unwrap_or(0),
+            0,
+        ));
         let ctx = Arc::new(RunContext {
             scheduler,
             global_limiter,
@@ -305,7 +308,39 @@ impl DownloadManager {
             .settings
             .read()
             .unwrap()
-            .in_schedule_window(chrono::Utc::now())
+            .in_schedule_window_local(chrono::Local::now())
+    }
+
+    /// Effective global speed cap right now (bytes/sec; `None` = unlimited).
+    /// A local-time bandwidth window overrides `speed_limit_global` while
+    /// it is active; outside every window the base cap applies.
+    pub fn effective_speed_limit(&self) -> Option<u64> {
+        self.inner
+            .settings
+            .read()
+            .unwrap()
+            .effective_global_limit_now()
+    }
+
+    /// Push the current effective cap into the shared global bucket.
+    ///
+    /// Called on settings changes and by the 15 s scheduler tick so the
+    /// cap changes when a bandwidth window opens or closes, without
+    /// touching the persisted base `speed_limit_global`.
+    pub fn refresh_bandwidth_schedule(&self) {
+        let rate = self.effective_speed_limit().unwrap_or(0);
+        let ctx = self.inner.ctx.lock().unwrap().clone();
+        if ctx.global_limiter.rate() != rate {
+            ctx.global_limiter.set_global_rate(rate);
+            log::info!(
+                "effective global speed limit is {}",
+                if rate == 0 {
+                    "unlimited".to_string()
+                } else {
+                    format!("{rate} B/s")
+                }
+            );
+        }
     }
 
     /// Spawn a background task that opens/closes the schedule window, pausing
@@ -317,9 +352,11 @@ impl DownloadManager {
         let fut: BoxFuture<'static, ()> = Box::pin(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
             let _ = ticker.tick().await; // discard the immediate first tick
+            mgr.refresh_bandwidth_schedule();
             let mut was_open = mgr.in_schedule_window();
             loop {
                 ticker.tick().await;
+                mgr.refresh_bandwidth_schedule();
                 let open = mgr.in_schedule_window();
                 if open == was_open {
                     continue;
@@ -586,8 +623,9 @@ impl DownloadManager {
             s.speed_limit_global = limit;
             let _ = self.inner.storage.save_settings(&s);
         }
-        let ctx = self.inner.ctx.lock().unwrap();
-        ctx.global_limiter.set_global_rate(limit.unwrap_or(0));
+        // A bandwidth window may be active right now; store the base cap
+        // but apply the effective one.
+        self.refresh_bandwidth_schedule();
     }
 
     pub fn update_settings(&self, settings: Settings) {
@@ -600,7 +638,8 @@ impl DownloadManager {
         let ctx = self.inner.ctx.lock().unwrap();
         ctx.scheduler
             .set_limits(settings.max_concurrent_downloads, settings.connections_per_download);
-        ctx.global_limiter.set_global_rate(settings.speed_limit_global.unwrap_or(0));
+        ctx.global_limiter
+            .set_global_rate(settings.effective_global_limit_now().unwrap_or(0));
         // Rebuild context with new proxy/connections.
         let mut new_ctx = (**ctx).clone();
         new_ctx.global_proxy = settings.effective_proxy_url();
@@ -1079,6 +1118,46 @@ mod tests {
         let mgr = DownloadManager::new(storage);
         mgr.set_global_speed_limit(Some(1234));
         assert_eq!(mgr.settings().speed_limit_global, Some(1234));
+    }
+
+    #[tokio::test]
+    async fn bandwidth_schedule_overrides_the_base_limit_while_active() {
+        let storage = Storage::open_memory().unwrap();
+        let mut s = Settings::default();
+        s.speed_limit_global = Some(9000);
+        // Equal ends make the window cover the whole day.
+        s.bandwidth_schedules = vec![crate::model::BandwidthSchedule {
+            start: (0, 0),
+            end: (0, 0),
+            limit: Some(500),
+        }];
+        let mgr = DownloadManager::with_settings(storage, s);
+        assert_eq!(mgr.effective_speed_limit(), Some(500));
+        assert_eq!(mgr.inner.ctx.lock().unwrap().global_limiter.rate(), 500);
+
+        // Changing the base limit while a window is active must not
+        // raise the live cap above the scheduled one.
+        mgr.set_global_speed_limit(Some(4000));
+        assert_eq!(mgr.settings().speed_limit_global, Some(4000));
+        assert_eq!(mgr.inner.ctx.lock().unwrap().global_limiter.rate(), 500);
+
+        // Removing the schedule applies the base limit again.
+        let mut next = mgr.settings();
+        next.bandwidth_schedules.clear();
+        mgr.update_settings(next);
+        assert_eq!(mgr.inner.ctx.lock().unwrap().global_limiter.rate(), 4000);
+
+        // An active unlimited window overrides the base limit.
+        let mut next = mgr.settings();
+        next.bandwidth_schedules = vec![crate::model::BandwidthSchedule {
+            start: (0, 0),
+            end: (0, 0),
+            limit: None,
+        }];
+        mgr.update_settings(next);
+        assert_eq!(mgr.inner.ctx.lock().unwrap().global_limiter.rate(), 0);
+        mgr.refresh_bandwidth_schedule();
+        assert_eq!(mgr.inner.ctx.lock().unwrap().global_limiter.rate(), 0);
     }
 
     /// Pausing a download should clear any stale error message from a

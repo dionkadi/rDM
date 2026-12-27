@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { get } from "svelte/store";
-  import type { Category, ProxyMode, Settings } from "../types";
+  import type { BandwidthSchedule, Category, ProxyMode, Settings } from "../types";
   import { settings, updateSettings, setProxyMode, setGlobalSpeedLimit, speedLimitLabel } from "../stores/settings";
   import {
     closeSettings,
@@ -18,6 +18,7 @@
   } from "../stores/ui";
   import * as api from "../api";
   import { focusTrap } from "../utils/focusTrap";
+  import { currentMinuteOfDay, effectiveGlobalLimit, scheduleCovers } from "../utils/schedule";
   import { materialize } from "../utils/transitions";
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
@@ -187,9 +188,69 @@
 
   $: scheduleSummary = s
     ? s.scheduleStart[0] * 60 + s.scheduleStart[1] > s.scheduleEnd[0] * 60 + s.scheduleEnd[1]
-      ? `Runs overnight, ${fmtTime(s.scheduleStart)} → ${fmtTime(s.scheduleEnd)}.`
-      : `Runs ${fmtTime(s.scheduleStart)} → ${fmtTime(s.scheduleEnd)} each day.`
+      ? `Runs overnight, ${fmtTime(s.scheduleStart)} → ${fmtTime(s.scheduleEnd)} (local time).`
+      : `Runs ${fmtTime(s.scheduleStart)} → ${fmtTime(s.scheduleEnd)} each day (local time).`
     : "";
+
+  // ── Bandwidth schedule ───────────────────────────────────────
+  let nowMinute = currentMinuteOfDay();
+  let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+  $: bandwidthWindows = (s?.bandwidthSchedules ?? []) as BandwidthSchedule[];
+  $: effectiveNow = s
+    ? effectiveGlobalLimit(s.speedLimitGlobal, bandwidthWindows, nowMinute)
+    : null;
+  $: effectiveNowLabel = speedLimitLabel(effectiveNow);
+  $: windowActiveNow = bandwidthWindows.some((w) => scheduleCovers(w, nowMinute));
+
+  function limitMBFor(bytes: number | null): string {
+    return bytes && bytes > 0 ? String(Number((bytes / (1024 * 1024)).toFixed(1))) : "";
+  }
+
+  function setBandwidthTime(
+    index: number,
+    which: "start" | "end",
+    part: 0 | 1,
+    raw: string,
+  ) {
+    if (!s) return;
+    const list = (s.bandwidthSchedules ?? []).map((w, i) => {
+      if (i !== index) return w;
+      const t: [number, number] = [...w[which]] as [number, number];
+      const maxHour = which === "end" ? 24 : 23;
+      t[part] = clampInt(raw, 0, part === 0 ? maxHour : 59, t[part]);
+      return { ...w, [which]: t };
+    });
+    void save({ bandwidthSchedules: list });
+  }
+
+  function setBandwidthLimit(index: number, raw: string) {
+    if (!s) return;
+    const trimmed = raw.trim();
+    const mb = trimmed === "" ? null : Number(trimmed);
+    if (mb != null && (!Number.isFinite(mb) || mb < 0)) return;
+    const limit = mb == null || mb <= 0 ? null : Math.round(mb * 1024 * 1024);
+    const list = (s.bandwidthSchedules ?? []).map((w, i) =>
+      i === index ? { ...w, limit } : w,
+    );
+    void save({ bandwidthSchedules: list });
+  }
+
+  function addBandwidthWindow() {
+    if (!s) return;
+    const list = [
+      ...(s.bandwidthSchedules ?? []),
+      { start: [18, 0] as [number, number], end: [24, 0] as [number, number], limit: 100 * 1024 * 1024 },
+    ];
+    void save({ bandwidthSchedules: list });
+  }
+
+  function removeBandwidthWindow(index: number) {
+    if (!s) return;
+    void save({
+      bandwidthSchedules: (s.bandwidthSchedules ?? []).filter((_, i) => i !== index),
+    });
+  }
 
   // ── Categories ───────────────────────────────────────────────
   async function addCategory() {
@@ -301,6 +362,9 @@
   }
 
   onMount(() => {
+    clockTimer = setInterval(() => {
+      nowMinute = currentMinuteOfDay();
+    }, 30_000);
     autostartIsEnabled()
       .then((on) => {
         autostartEnabled = on;
@@ -318,6 +382,7 @@
 
   onDestroy(() => {
     if (probeTimer) clearInterval(probeTimer);
+    if (clockTimer) clearInterval(clockTimer);
   });
 
   $: if ($showSettings && $settingsFocus === "proxy-url") {
@@ -372,7 +437,7 @@
             {#if currentTab.key === "general"}Defaults for new downloads and app behavior.
             {:else if currentTab.key === "appearance"}Choose how DM looks on this device.
             {:else if currentTab.key === "network"}Proxy and bandwidth controls.
-            {:else if currentTab.key === "schedule"}Decide when transfers are allowed to run.
+            {:else if currentTab.key === "schedule"}Timed downloads and time-of-day bandwidth caps.
             {:else if currentTab.key === "categories"}Auto-route files into folders by extension.
             {:else if currentTab.key === "browser"}Connect the browser extension to DM.
             {:else}Versions, build information and engine health.{/if}
@@ -597,7 +662,7 @@
             <div class="row">
               <div class="row-copy">
                 <span class="label">Enable scheduler</span>
-                <span class="hint">Only allow transfers during the window below.</span>
+                <span class="hint">Only allow transfers during the window below (local time).</span>
               </div>
               <button
                 class="switch"
@@ -662,6 +727,114 @@
             <div class="schedule-summary">
               <span class="summary-icon"><Icon name={s.scheduleEnabled ? "clock" : "pause"} size={17} /></span>
               <span>{s.scheduleEnabled ? scheduleSummary : "Scheduler is off. Downloads run at any time."}</span>
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-head">
+              <div>
+                <h3>Bandwidth schedule</h3>
+                <p class="hint">
+                  Override the global speed limit during local-time windows. Empty limit = unlimited;
+                  overlapping windows use the strictest cap; outside them the global limit applies.
+                </p>
+              </div>
+              <button class="btn btn-sm" type="button" on:click={addBandwidthWindow}>
+                <Icon name="plus" size={14} stroke={2.2} />
+                Add window
+              </button>
+            </div>
+
+            {#if bandwidthWindows.length === 0}
+              <div class="empty-note glass-card">
+                <Icon name="sliders" size={20} />
+                <span>No bandwidth windows. The global speed limit applies all day.</span>
+              </div>
+            {:else}
+              <div class="bw-list">
+                {#each bandwidthWindows as w, i}
+                  <div class="bw-row">
+                    <div class="time-group">
+                      <span class="time-label">From</span>
+                      <div class="time-inputs">
+                        <input
+                          class="input compact numeric"
+                          type="number"
+                          min="0"
+                          max="23"
+                          value={pad2(w.start[0])}
+                          aria-label={`Bandwidth window ${i + 1} start hour`}
+                          on:change={(e) => setBandwidthTime(i, "start", 0, e.currentTarget.value)}
+                        />
+                        <span class="colon">:</span>
+                        <input
+                          class="input compact numeric"
+                          type="number"
+                          min="0"
+                          max="59"
+                          value={pad2(w.start[1])}
+                          aria-label={`Bandwidth window ${i + 1} start minute`}
+                          on:change={(e) => setBandwidthTime(i, "start", 1, e.currentTarget.value)}
+                        />
+                      </div>
+                    </div>
+                    <span class="time-arrow"><Icon name="arrow-right" size={16} /></span>
+                    <div class="time-group">
+                      <span class="time-label">To</span>
+                      <div class="time-inputs">
+                        <input
+                          class="input compact numeric"
+                          type="number"
+                          min="0"
+                          max="24"
+                          value={pad2(w.end[0])}
+                          aria-label={`Bandwidth window ${i + 1} end hour`}
+                          on:change={(e) => setBandwidthTime(i, "end", 0, e.currentTarget.value)}
+                        />
+                        <span class="colon">:</span>
+                        <input
+                          class="input compact numeric"
+                          type="number"
+                          min="0"
+                          max="59"
+                          value={pad2(w.end[1])}
+                          aria-label={`Bandwidth window ${i + 1} end minute`}
+                          on:change={(e) => setBandwidthTime(i, "end", 1, e.currentTarget.value)}
+                        />
+                      </div>
+                    </div>
+                    <div class="limit-field">
+                      <input
+                        class="input compact numeric"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={limitMBFor(w.limit)}
+                        placeholder="Unlimited"
+                        aria-label={`Bandwidth window ${i + 1} limit in MB per second`}
+                        on:change={(e) => setBandwidthLimit(i, e.currentTarget.value)}
+                      />
+                      <span class="limit-unit">MB/s</span>
+                    </div>
+                    <button
+                      class="icon-btn sm plain"
+                      type="button"
+                      aria-label={`Remove bandwidth window ${i + 1}`}
+                      title="Remove window"
+                      on:click={() => removeBandwidthWindow(i)}
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            <div class="schedule-summary">
+              <span class="summary-icon"><Icon name="sliders" size={17} /></span>
+              <span>
+                Right now: {effectiveNowLabel}{windowActiveNow ? " · from a bandwidth window" : ""}.
+              </span>
             </div>
           </section>
 
@@ -1416,6 +1589,51 @@
 
   .summary-icon {
     color: var(--accent);
+  }
+
+  .bw-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .bw-row {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 18px;
+    background: var(--control-bg);
+  }
+
+  .bw-row .time-inputs .input {
+    height: 36px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+
+  .bw-row .time-label {
+    text-align: left;
+  }
+
+  .bw-row .time-group {
+    align-items: flex-start;
+  }
+
+  .bw-row .limit-field {
+    margin-left: auto;
+  }
+
+  .bw-row .limit-field .input {
+    width: 92px;
+    height: 36px;
+  }
+
+  .limit-unit {
+    color: var(--text-tertiary);
+    font-size: 11px;
   }
 
   .empty-note {
