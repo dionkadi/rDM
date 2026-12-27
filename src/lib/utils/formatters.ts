@@ -79,3 +79,24 @@ export function extOf(name: string): string {
 export function isUrl(s: string): boolean {
   return /^https?:\/\/\S+$/i.test(s.trim());
 }
+
+/**
+ * Split pasted or dropped text into unique http(s) URLs.
+ *
+ * URLs may be separated by any whitespace (spaces, tabs, newlines), so a
+ * multi-line paste works; non-URL tokens (page titles, `#` comments from
+ * a `text/uri-list`) are dropped, and duplicates keep their first
+ * position. The composer, clipboard monitor and window drop handler all
+ * go through this so a batch is parsed the same way everywhere.
+ */
+export function splitUrls(text: string): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const token of text.split(/\s+/)) {
+    const url = token.trim();
+    if (!url || !isUrl(url) || seen.has(url)) continue;
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
+}

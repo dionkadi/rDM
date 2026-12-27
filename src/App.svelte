@@ -66,7 +66,7 @@
   } from "./lib/stores/ui";
   import { addDownloadFromUrl } from "./lib/actions/addDownload";
   import { seedDemo, startDemoSimulation } from "./lib/demo";
-  import { fmtBytes, filenameFromUrl, isUrl, truncate } from "./lib/utils/formatters";
+  import { fmtBytes, filenameFromUrl, splitUrls, truncate } from "./lib/utils/formatters";
   import { inert } from "./lib/utils/inert";
   import type { Download, ToolInfo } from "./lib/types";
 
@@ -534,7 +534,7 @@
     if (get(demoMode) || !get(settings)?.clipboardMonitor) return;
     try {
       const text = await readText();
-      if (text && isUrl(text)) clipboardUrl.set(text.trim());
+      if (text && splitUrls(text).length > 0) clipboardUrl.set(text.trim());
     } catch {
       // clipboard unavailable
     }
@@ -574,11 +574,10 @@
     dragDepth = 0;
     dragActive.set(false);
     const raw = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
-    const urls = raw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"))
-      .filter(isUrl);
+    // One parser for paste, clipboard and drop: whitespace separated,
+    // non-URL tokens (`#` comments in a uri-list) ignored, duplicates
+    // removed.
+    const urls = splitUrls(raw);
     if (urls.length === 0) {
       showToast({ kind: "info", title: "No links found", message: "Drop http(s) links to add them." });
       return;

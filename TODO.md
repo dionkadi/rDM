@@ -30,7 +30,7 @@ These are the ones users will hit the first day and notice as missing.
   - [x] HTTP basic / digest / bearer / custom headers per download *(engine: per-download `headers: BTreeMap<String, String>` + `auth: Option<AuthSpec>` on `Download`; `set_download_auth` Tauri command; `AuthSheet` component in the frontend for the canonical edit experience)*
   - [x] Referer / user-agent per download (forwarded from extension) *(engine: `add_download` accepts `headers`; browser extension content script forwards `referer: location.href` + `userAgent: navigator.userAgent`; native host includes both in the JSON payload; Tauri `CapturedUrl` carries them; `CaptureSheet` pre-fills the per-download headers with toggles for "Send Referer from source page" / "Send browser User-Agent")*
 - [ ] **Clipboard / drag-and-drop URL capture**
-  - [ ] Multiple URLs in one paste (whitespace/newline split, dedupe, batch-add)
+  - [x] Multiple URLs in one paste (whitespace/newline split, dedupe, batch-add) *(composer, clipboard monitor and window drop share `splitUrls()` in `src/lib/utils/formatters.ts`: whitespace/newline separated, duplicates removed, non-URL tokens ignored; the composer queues every URL and keeps only the rejected ones for retry; checksum stays single-URL. `test/formatters.test.mjs` covers the parser.)*
   - [ ] Drop a torrent/magnet URL handler (v1: clear error)
   - [ ] Drag a file URL from another app
 

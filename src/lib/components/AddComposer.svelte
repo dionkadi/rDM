@@ -6,7 +6,7 @@
   import { settings } from "../stores/settings";
   import { clipboardUrl, showToast } from "../stores/ui";
   import { addDownloadFromUrl } from "../actions/addDownload";
-  import { filenameFromUrl, isUrl } from "../utils/formatters";
+  import { filenameFromUrl, splitUrls } from "../utils/formatters";
   import { inert } from "../utils/inert";
 
   const CHECKSUM_ALGOS = [
@@ -41,7 +41,9 @@
     })),
   ];
 
-  $: canAdd = isUrl(url.trim()) && !busy;
+  $: targets = splitUrls(url);
+  $: clipboardTargets = splitUrls($clipboardUrl);
+  $: canAdd = targets.length > 0 && !busy;
   $: resolvedDir = resolveDirFor(category, $settings);
 
   function resolveDirFor(catId: string, s: Settings | null): string {
@@ -74,68 +76,145 @@
     error = "";
   }
 
+  interface QueueResult {
+    added: number;
+    failed: string[];
+    firstError: string;
+  }
+
+  /** Queue every URL, continuing past a rejection so one bad link does
+   *  not sink the whole paste. */
+  async function queueUrls(list: string[]): Promise<QueueResult> {
+    let added = 0;
+    const failed: string[] = [];
+    let firstError = "";
+    for (const target of list) {
+      try {
+        await addDownloadFromUrl({
+          url: target,
+          category: category || null,
+          checksum: currentChecksum(),
+          speedLimit: limitForNew(),
+        });
+        added++;
+      } catch (e) {
+        failed.push(target);
+        if (!firstError) firstError = String(e);
+      }
+    }
+    return { added, failed, firstError };
+  }
+
+  function validateCommon(): string | null {
+    const rawLimit = limitMB.trim();
+    if (rawLimit !== "" && (!Number.isFinite(Number(rawLimit)) || Number(rawLimit) < 0)) {
+      return "Speed limit must be zero or a positive number of MB/s.";
+    }
+    if (targets.length > 1 && currentChecksum()) {
+      return "A checksum can only be applied to one URL at a time.";
+    }
+    return null;
+  }
+
+  function announce(result: QueueResult, list: string[]) {
+    if (result.added > 0) {
+      dispatch("added");
+      showToast({
+        kind: "success",
+        title: result.added === 1 ? "Download added" : `${result.added} downloads added`,
+        message: list[0] ? filenameFromUrl(list[0]) : "",
+      });
+    }
+    if (result.failed.length > 0) {
+      showToast({
+        kind: "error",
+        title:
+          result.added > 0
+            ? `${result.failed.length} couldn't be added`
+            : "Couldn't add download",
+        message: result.firstError,
+      });
+    }
+  }
+
+  /**
+   * A single-line `<input>` strips newlines from a multi-line paste,
+   * which would glue `a\nb` into one invalid token. Normalise any paste
+   * that is not a plain single URL to a space-separated list first.
+   */
+  function onUrlPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    const pasted = splitUrls(text);
+    if (pasted.length === 0) return;
+    if (pasted.length === 1 && text.trim() === pasted[0]) return;
+    e.preventDefault();
+    url = pasted.join(" ");
+    error = "";
+  }
+
   async function submit() {
-    const target = url.trim();
-    if (!target) {
+    if (!url.trim()) {
       error = "Paste a link to download.";
       inputEl?.focus();
       return;
     }
-    if (!isUrl(target)) {
+    if (targets.length === 0) {
       error = "Enter a complete http(s) URL.";
       inputEl?.focus();
       return;
     }
-    const rawLimit = limitMB.trim();
-    if (rawLimit !== "" && (!Number.isFinite(Number(rawLimit)) || Number(rawLimit) < 0)) {
-      error = "Speed limit must be zero or a positive number of MB/s.";
+    const validation = validateCommon();
+    if (validation) {
+      error = validation;
       return;
     }
 
     busy = true;
     error = "";
-    const name = filenameFromUrl(target);
     try {
-      await addDownloadFromUrl({
-        url: target,
-        category: category || null,
-        checksum: currentChecksum(),
-        speedLimit: limitForNew(),
-      });
-      resetAfterAdd();
-      dispatch("added");
-      showToast({ kind: "success", title: "Download added", message: name });
+      const result = await queueUrls(targets);
+      announce(result, targets);
+      if (result.failed.length === 0) {
+        resetAfterAdd();
+      } else {
+        // Keep only the rejected URLs so a partial paste is easy to retry.
+        url = result.failed.join(" ");
+        error =
+          result.added > 0
+            ? `${result.added} added, ${result.failed.length} failed: ${result.firstError}`
+            : result.firstError;
+      }
       await tick();
       inputEl?.focus();
-    } catch (e) {
-      error = String(e);
-      showToast({ kind: "error", title: "Couldn't add download", message: String(e) });
+      inputEl?.select();
     } finally {
       busy = false;
     }
   }
 
   async function addFromClipboard() {
-    const target = $clipboardUrl.trim();
-    if (!isUrl(target)) return;
+    if (clipboardTargets.length === 0) return;
+    if (clipboardTargets.length > 1 && currentChecksum()) {
+      error = "A checksum can only be applied to one URL at a time.";
+      return;
+    }
     busy = true;
     error = "";
     try {
-      await addDownloadFromUrl({
-        url: target,
-        category: category || null,
-        checksum: currentChecksum(),
-        speedLimit: limitForNew(),
-      });
-      clipboardUrl.set("");
-      resetAfterAdd();
-      dispatch("added");
-      showToast({ kind: "success", title: "Download added", message: filenameFromUrl(target) });
+      const result = await queueUrls(clipboardTargets);
+      announce(result, clipboardTargets);
+      if (result.failed.length === 0) {
+        clipboardUrl.set("");
+        resetAfterAdd();
+      } else {
+        clipboardUrl.set(result.failed.join(" "));
+        error =
+          result.added > 0
+            ? `${result.added} added, ${result.failed.length} failed: ${result.firstError}`
+            : result.firstError;
+      }
       await tick();
       inputEl?.focus();
-    } catch (e) {
-      error = String(e);
-      showToast({ kind: "error", title: "Couldn't add download", message: String(e) });
     } finally {
       busy = false;
     }
@@ -153,7 +232,7 @@
     <div class="intro">
       <div>
         <h2 id="composer-title">Add a download</h2>
-        <p class="hint">Paste a link, or drop one anywhere in the window.</p>
+        <p class="hint">Paste one or more links, or drop them anywhere in the window.</p>
       </div>
     </div>
 
@@ -167,7 +246,8 @@
           inputmode="url"
           bind:value={url}
           on:input={() => (error = "")}
-          placeholder="https://example.com/file.zip"
+          on:paste={onUrlPaste}
+          placeholder="https://example.com/file.zip — paste several, space or newline separated"
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
@@ -264,14 +344,18 @@
       </div>
     </div>
 
-    {#if $clipboardUrl}
+    {#if clipboardTargets.length > 0}
       <div class="clipboard-row">
         <span class="clipboard-url">
           <Icon name="clipboard" size={14} />
-          <span class="truncate">{$clipboardUrl}</span>
+          <span class="truncate">
+            {clipboardTargets.length === 1
+              ? clipboardTargets[0]
+              : `${clipboardTargets.length} links on the clipboard`}
+          </span>
         </span>
         <button class="btn btn-ghost btn-sm" type="button" disabled={busy} on:click={addFromClipboard}>
-          Add from clipboard
+          {clipboardTargets.length === 1 ? "Add from clipboard" : `Add ${clipboardTargets.length} links`}
         </button>
       </div>
     {/if}
