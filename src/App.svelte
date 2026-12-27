@@ -86,6 +86,7 @@
   let stopDemoSim: (() => void) | null = null;
   let dragDepth = 0;
   let unlistenDragDrop: (() => void) | null = null;
+  let rowAnnouncement = "";
   // The same drop can arrive twice (Tauri's native file-drop event and
   // the webview's HTML5 drop). The first one imports; the second is
   // ignored within this window.
@@ -240,36 +241,18 @@
     }
   }
 
-  async function onRowReorder(
-    e: CustomEvent<
-      | { sourceId: string; targetId: string; position: "before" | "after" }
-      | { id: string; from: number; to: number }
-    >,
-  ) {
-    let newOrder: string[];
-    if ("sourceId" in e.detail) {
-      const { sourceId, targetId, position } = e.detail;
-      if (sourceId === targetId) return;
-      const fromIdx = visibleIds.indexOf(sourceId);
-      const toIdx = visibleIds.indexOf(targetId);
-      if (fromIdx < 0 || toIdx < 0) return;
-      const next = visibleIds.slice();
-      next.splice(fromIdx, 1);
-      const insertAt = position === "before" ? next.indexOf(targetId) : next.indexOf(targetId) + 1;
-      next.splice(insertAt, 0, sourceId);
-      newOrder = next;
-    } else {
-      const { from, to } = e.detail;
-      const fromIdx = from - 1;
-      const toIdx = to - 1;
-      if (fromIdx < 0 || fromIdx >= visibleIds.length) return;
-      const next = visibleIds.slice();
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(Math.max(0, Math.min(toIdx, next.length)), 0, moved);
-      newOrder = next;
-    }
+  async function moveRow(fromPos: number, toPos: number) {
+    if (fromPos < 0 || fromPos >= visibleIds.length) return;
+    if (toPos < 0 || toPos >= visibleIds.length) return;
+    if (fromPos === toPos) return;
+    const label = visible[fromPos]?.filename || visible[fromPos]?.url || "item";
+    const count = visibleIds.length;
+    const next = visibleIds.slice();
+    const [moved] = next.splice(fromPos, 1);
+    next.splice(Math.max(0, Math.min(toPos, next.length)), 0, moved);
     try {
-      await reorderDownloads(newOrder);
+      await reorderDownloads(next);
+      rowAnnouncement = `Moved ${label} to position ${toPos + 1} of ${count}`;
     } catch (err) {
       showToast({ kind: "error", title: "Couldn't reorder", message: String(err) });
     }
@@ -688,6 +671,24 @@
     const editing = isEditable(e.target);
     const rawModal = $captureQueue.length > 0 || $authTarget !== null;
 
+    // Reorder the focused row with Alt+↑/↓ — the keyboard alternative
+    // to dragging, available wherever focus sits inside a row (except
+    // text fields, where Alt+arrow belongs to the caret).
+    if (e.altKey && (key === "arrowup" || key === "arrowdown") && !editing && !anyModalOpen) {
+      const row = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-download-id]");
+      const id = row?.dataset.downloadId;
+      if (id) {
+        const from = visible.findIndex((d) => d.id === id);
+        const to = key === "arrowup" ? from - 1 : from + 1;
+        if (from >= 0 && to >= 0 && to < visible.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          void moveRow(from, to);
+        }
+        return;
+      }
+    }
+
     if (mod && key === "k") {
       if ($showSettings || rawModal) return;
       e.preventDefault();
@@ -877,17 +878,21 @@
               onSecondary={emptySecondary}
             />
           {:else}
-            <div class="queue-list">
+            <div class="queue-list" role="list" aria-label="Download queue">
               {#each visible as d, i (d.id)}
-                <div class="row-wrap" animate:flip={{ duration: 220 }}>
+                <div
+                  class="row-wrap"
+                  role="listitem"
+                  data-download-id={d.id}
+                  aria-setsize={visible.length}
+                  aria-posinset={i + 1}
+                  animate:flip={{ duration: 220 }}
+                >
                   <DownloadCard
                     download={d}
                     selected={$selectedIds.has(d.id)}
-                    index={i + 1}
-                    total={visible.length}
                     on:action={onAction}
                     on:select={onRowSelect}
-                    on:reorder={onRowReorder}
                   />
                 </div>
               {/each}
@@ -905,6 +910,7 @@
   <CaptureSheet />
   <AuthSheet />
   <ToastStack />
+  <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{rowAnnouncement}</div>
 
   {#if $dragActive}
     <div class="dropveil" transition:fade={{ duration: 160 }}>

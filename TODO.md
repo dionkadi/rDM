@@ -68,7 +68,7 @@ These are the ones users will hit the first day and notice as missing.
 - [ ] **Import / export settings** — JSON containing settings, categories, rules, schedule, proxy, speed limits, post-process commands. Even just `settings` + `categories` tables.
 - [ ] **Auto-update** — `tauri-plugin-updater` against GitHub Releases JSON. Single feature that determines whether users stay on v0.1 forever or upgrade.
 - [ ] **Internationalization** — `svelte-i18n` + `locales/` folder. Non-English users are a majority of the addressable market.
-- [ ] **Accessibility audit** — `aria-rowcount`/`rowindex`, `aria-busy` on live region, focus traps in modals, full keyboard nav, drag-reorder keyboard alternative (Alt+↑/↓).
+- [x] **Accessibility audit** — `aria-rowcount`/`rowindex`, `aria-busy` on live region, focus traps in modals, full keyboard nav, drag-reorder keyboard alternative (Alt+↑/↓). *(The queue is an interactive list, so it uses `role="list"`/`listitem` with `aria-setsize`/`aria-posinset` — the list equivalent of rowcount/rowindex, which ARIA only defines for tables/grids. The Activity summary is a polite `role="status"` live region that is `aria-busy` while transfers run. `focusTrap` skips `tabindex="-1"` and `inert`/`aria-hidden` subtrees and recovers orphaned focus. The command palette uses `aria-activedescendant`; AuthSheet tabs use roving `tabindex` plus Arrow/Home/End; Alt+↑/↓ reorders from anywhere in a row (except text fields) and announces the new position.)*
 - [ ] **Conflict resolution for batch / multi-source downloads** — detect same target path, surface prompt, "first writer wins, second writer pauses with a clear error".
 - [ ] **Real testing of the hard paths**
   - [ ] `Range:`-unfriendly server (returns 416) → asserts open-ended path

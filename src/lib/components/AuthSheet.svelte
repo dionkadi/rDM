@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { fade } from "svelte/transition";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import type { BrowserKind, CookieImportResult, Download } from "../types";
@@ -30,7 +31,9 @@
   let bearerToken = "";
   let digestUser = "";
   let digestPass = "";
-  let section: "auth" | "headers" | "cookies" = "auth";
+  const SECTIONS = ["auth", "headers", "cookies"] as const;
+  type Section = (typeof SECTIONS)[number];
+  let section: Section = "auth";
   let error = "";
 
   type HeaderRow = { key: string; value: string };
@@ -214,6 +217,22 @@
     authTarget.set(null);
   }
 
+  /** Arrow keys move between the tabs (the tablist pattern) and keep
+   *  focus on the newly selected tab. */
+  function onTabKeydown(e: KeyboardEvent) {
+    const order: readonly string[] = SECTIONS;
+    const current = order.indexOf(section);
+    let next = current < 0 ? 0 : current;
+    if (e.key === "ArrowLeft") next = (current - 1 + order.length) % order.length;
+    else if (e.key === "ArrowRight") next = (current + 1) % order.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = order.length - 1;
+    else return;
+    e.preventDefault();
+    section = SECTIONS[next];
+    void tick().then(() => document.getElementById(`auth-tab-${section}`)?.focus());
+  }
+
   function onKeydown(e: KeyboardEvent) {
     if (!visible) return;
     if (e.key === "Escape") {
@@ -251,41 +270,56 @@
       </button>
     </header>
 
-    <div class="tabs" role="tablist" aria-label="Auth sections">
+    <div
+      class="tabs"
+      role="tablist"
+      aria-label="Auth sections"
+      tabindex="-1"
+      on:keydown={onTabKeydown}
+    >
       <button
+        id="auth-tab-auth"
         class="tab"
         class:active={section === "auth"}
         type="button"
         role="tab"
         aria-selected={section === "auth"}
+        aria-controls="auth-panel"
+        tabindex={section === "auth" ? 0 : -1}
         data-autofocus
         on:click={() => (section = "auth")}
       >
         <Icon name="key" size={15} /> Authorization
       </button>
       <button
+        id="auth-tab-headers"
         class="tab"
         class:active={section === "headers"}
         type="button"
         role="tab"
         aria-selected={section === "headers"}
+        aria-controls="auth-panel"
+        tabindex={section === "headers" ? 0 : -1}
         on:click={() => (section = "headers")}
       >
         <Icon name="sliders" size={15} /> Headers
       </button>
       <button
+        id="auth-tab-cookies"
         class="tab"
         class:active={section === "cookies"}
         type="button"
         role="tab"
         aria-selected={section === "cookies"}
+        aria-controls="auth-panel"
+        tabindex={section === "cookies" ? 0 : -1}
         on:click={() => (section = "cookies")}
       >
         <Icon name="globe" size={15} /> Cookies
       </button>
     </div>
 
-    <div class="body">
+    <div class="body" id="auth-panel" role="tabpanel" aria-labelledby={`auth-tab-${section}`}>
       {#if section === "auth"}
         <div class="field">
           <span class="field-label">Authorization</span>

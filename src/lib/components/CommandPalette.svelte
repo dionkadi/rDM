@@ -75,6 +75,10 @@
   $: downloadResults =
     mode === "download" ? fuzzySearch($downloads, query, ["filename", "url"], 8) : [];
   $: resultLength = mode === "command" ? commandResults.length : downloadResults.length;
+  $: activeResultId =
+    resultLength > 0 && selectedIndex >= 0 && selectedIndex < resultLength
+      ? `palette-result-${mode}-${selectedIndex}`
+      : undefined;
 
   $: if (selectedIndex >= resultLength) {
     selectedIndex = Math.max(0, resultLength - 1);
@@ -162,6 +166,12 @@
         on:input={() => (selectedIndex = 0)}
         placeholder={mode === "command" ? "Type a command or search…" : "Search downloads…"}
         aria-label={mode === "command" ? "Type a command" : "Search downloads"}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-haspopup="listbox"
+        aria-controls="palette-results"
+        aria-activedescendant={activeResultId}
         autocomplete="off"
         spellcheck="false"
       />
@@ -198,15 +208,22 @@
       </span>
     </div>
 
-    <div class="results" role="listbox" aria-label={mode === "command" ? "Commands" : "Downloads"}>
+    <div
+      class="results"
+      id="palette-results"
+      role="listbox"
+      aria-label={mode === "command" ? "Commands" : "Downloads"}
+    >
       {#if mode === "command"}
         {#each commandResults as result, i (result.item.id)}
           <button
             class="result"
             class:selected={i === selectedIndex}
+            id={`palette-result-command-${i}`}
             type="button"
             role="option"
             aria-selected={i === selectedIndex}
+            tabindex="-1"
             on:click={() => {
               result.item.run();
               if (result.item.closeAfter) close();
@@ -229,9 +246,11 @@
           <button
             class="result download-result"
             class:selected={i === selectedIndex}
+            id={`palette-result-download-${i}`}
             type="button"
             role="option"
             aria-selected={i === selectedIndex}
+            tabindex="-1"
             on:click={() => {
               dispatch("select-download", { id: result.item.id });
               close();

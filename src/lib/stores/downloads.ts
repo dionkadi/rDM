@@ -3,7 +3,7 @@
 import { writable, derived, get } from "svelte/store";
 import type { CapturedUrl, Download, FrontendEvent } from "../types";
 import * as api from "../api";
-import { searchQuery } from "./ui";
+import { demoMode, searchQuery } from "./ui";
 
 // ── Capture queue (IDM-style) ───────────────────────────────────
 //
@@ -608,6 +608,20 @@ export async function bulkSetLimit(
 // because the events are the source of truth.
 
 export async function reorderDownloads(ids: string[]): Promise<void> {
+  if (get(demoMode)) {
+    // Preview mode has no engine to issue new sort keys; reorder the
+    // in-memory list so the keyboard reorder is exercisable without
+    // Tauri. Rows missing from `ids` stay at the end.
+    downloads.update((list) => {
+      const byId = new Map(list.map((d) => [d.id, d]));
+      const ordered = ids
+        .map((id) => byId.get(id))
+        .filter((d): d is Download => d !== undefined);
+      const rest = list.filter((d) => !ids.includes(d.id));
+      return [...ordered, ...rest];
+    });
+    return;
+  }
   await api.reorderDownloads(ids);
 }
 

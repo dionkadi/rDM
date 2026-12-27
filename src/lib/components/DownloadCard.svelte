@@ -12,8 +12,6 @@
 
   export let download: Download;
   export let selected: boolean = false;
-  export let index: number = 1;
-  export let total: number = 1;
 
   const dispatch = createEventDispatcher<{
     action: {
@@ -23,7 +21,6 @@
       priority?: number;
     };
     select: { id: string; shift: boolean; ctrlOrMeta: boolean };
-    reorder: { id: string; from: number; to: number };
   }>();
 
   const PRIORITIES = [
@@ -243,16 +240,6 @@
     expanded = !expanded;
   }
 
-  function onSummaryKeydown(e: KeyboardEvent) {
-    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    e.preventDefault();
-    if (e.key === "ArrowUp" && index > 1) {
-      dispatch("reorder", { id: download.id, from: index, to: index - 1 });
-    } else if (e.key === "ArrowDown" && index < total) {
-      dispatch("reorder", { id: download.id, from: index, to: index + 1 });
-    }
-  }
-
   function onCheck(e: MouseEvent) {
     dispatch("select", {
       id: download.id,
@@ -320,8 +307,8 @@
       type="button"
       aria-expanded={expanded}
       aria-controls={detailsId}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       on:click={toggleExpand}
-      on:keydown={onSummaryKeydown}
     >
       <FileBadge filename={download.filename} url={download.url} size={44} />
       <span class="copy">

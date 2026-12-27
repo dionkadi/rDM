@@ -26,7 +26,13 @@
           Idle
         {/if}
       </div>
-      <p class="summary">
+      <p
+        class="summary"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-busy={$counts.active > 0}
+      >
         {#if $counts.active > 0}
           {$counts.active} active{$counts.queued > 0 ? ` · ${$counts.queued} waiting` : ""}
         {:else if $counts.queued > 0}

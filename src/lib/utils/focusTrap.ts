@@ -9,7 +9,15 @@ export function focusTrap(node: HTMLElement) {
   const previous = document.activeElement as HTMLElement | null;
   const focusables = () =>
     Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-      (el) => !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true",
+      (el) =>
+        !el.hasAttribute("disabled") &&
+        // `tabindex="-1"` elements are programmatically focusable but
+        // not part of the Tab order (e.g. listbox options navigated
+        // with aria-activedescendant).
+        el.tabIndex >= 0 &&
+        // A collapsed section (`inert` / aria-hidden ancestor) must not
+        // contribute hidden fields to the tab ring.
+        !el.closest('[aria-hidden="true"], [inert]'),
     );
 
   const preferred = node.querySelector<HTMLElement>("[data-autofocus]");
@@ -24,6 +32,15 @@ export function focusTrap(node: HTMLElement) {
     }
     const first = items[0];
     const last = items[items.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !items.includes(active)) {
+      // Focus could be on an element that just became hidden (a
+      // collapsed section, a disabled button). Pull it back into the
+      // dialog instead of letting Tab escape to the page.
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+      return;
+    }
     if (e.shiftKey && document.activeElement === first) {
       e.preventDefault();
       last.focus();
