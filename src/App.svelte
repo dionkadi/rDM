@@ -10,6 +10,7 @@
   import AddComposer from "./lib/components/AddComposer.svelte";
   import ActivityCard from "./lib/components/ActivityCard.svelte";
   import DownloadCard from "./lib/components/DownloadCard.svelte";
+  import HistoryView from "./lib/components/HistoryView.svelte";
   import EmptyState from "./lib/components/EmptyState.svelte";
   import SelectionBar from "./lib/components/SelectionBar.svelte";
   import SettingsSheet from "./lib/components/SettingsSheet.svelte";
@@ -44,6 +45,12 @@
   } from "./lib/stores/downloads";
   import { settings, loadSettings, setProxyMode } from "./lib/stores/settings";
   import {
+    historyEntries,
+    historyLoading,
+    historyError,
+    loadHistory,
+  } from "./lib/stores/history";
+  import {
     activeFilter,
     searchQuery,
     showSettings,
@@ -67,6 +74,7 @@
   } from "./lib/stores/ui";
   import { addDownloadFromUrl, addLocalFilesFromPaths } from "./lib/actions/addDownload";
   import { seedDemo, startDemoSimulation } from "./lib/demo";
+  import { filterHistory } from "./lib/utils/history";
   import {
     fmtBytes,
     filenameFromUrl,
@@ -76,7 +84,7 @@
     truncate,
   } from "./lib/utils/formatters";
   import { inert } from "./lib/utils/inert";
-  import type { Download, ToolInfo } from "./lib/types";
+  import type { Download, HistoryEntry, ToolInfo } from "./lib/types";
 
   let isMac = false;
   let composer: AddComposer | undefined;
@@ -93,16 +101,29 @@
   let lastLocalImport = { key: "", at: 0 };
 
   $: query = $searchQuery.trim();
-  $: visible = filterDownloads($downloads, $activeFilter, query);
+  $: isHistory = $activeFilter === "history";
+  $: visible = isHistory ? [] : filterDownloads($downloads, $activeFilter, query);
   $: visibleIds = visible.map((d) => d.id);
+  $: historyVisible = isHistory ? filterHistory($historyEntries, query) : [];
+  $: if (isHistory) {
+    // Load on entering the view and reload when a download completes
+    // while it is open (`$counts.completed` is the dependency). Defer
+    // past this update pass: loadHistory() writes stores, and a store
+    // update made synchronously inside a reactive statement is dropped
+    // by Svelte (its dirty bits are reset before the next reactive run).
+    void $counts.completed;
+    queueMicrotask(() => void loadHistory());
+  }
   $: anyModalOpen =
     $showSettings ||
     $showCommandPalette ||
     $captureQueue.length > 0 ||
     $authTarget !== null;
 
-  $: viewTitle = query ? "Search" : FILTER_LABELS[$activeFilter];
-  $: viewSubtitle = buildSubtitle($downloads.length, $counts.active, visible.length, query, $activeFilter);
+  $: viewTitle = isHistory ? "History" : query ? "Search" : FILTER_LABELS[$activeFilter];
+  $: viewSubtitle = isHistory
+    ? historySubtitle($historyLoading, $historyError, historyVisible.length, $historyEntries.length, query)
+    : buildSubtitle($downloads.length, $counts.active, visible.length, query, $activeFilter);
 
   let emptyIcon = "inbox";
   let emptyTitle = "";
@@ -215,6 +236,19 @@
     return `${shown} ${downloadWord(shown)} in ${FILTER_LABELS[f].toLowerCase()}`;
   }
 
+  function historySubtitle(
+    loading: boolean,
+    error: string | null,
+    shown: number,
+    total: number,
+    q: string,
+  ): string {
+    if (error) return "Couldn't load history";
+    if (loading && total === 0) return "Loading…";
+    if (q) return `${shown} ${resultWord(shown)} in history`;
+    return `${total} completed ${downloadWord(total)} archived`;
+  }
+
   function clearSearch() {
     searchQuery.set("");
   }
@@ -255,6 +289,35 @@
       rowAnnouncement = `Moved ${label} to position ${toPos + 1} of ${count}`;
     } catch (err) {
       showToast({ kind: "error", title: "Couldn't reorder", message: String(err) });
+    }
+  }
+
+  /** Queue a history entry again. HTTP entries go through the normal
+   *  add path; local imports reuse the file-import command. */
+  async function onHistoryRedownload(e: CustomEvent<{ entry: HistoryEntry }>) {
+    const entry = e.detail.entry;
+    try {
+      if (entry.url.startsWith("file://")) {
+        const result = await addLocalFilesFromPaths([entry.url]);
+        if (result.added.length === 0) {
+          throw new Error(result.errors[0] ?? "The local file could not be imported.");
+        }
+        showToast({
+          kind: "success",
+          title: "File imported",
+          message: result.added[0].filename,
+        });
+      } else {
+        await addDownloadFromUrl({ url: entry.url, category: entry.category ?? null });
+        showToast({
+          kind: "success",
+          title: "Download added",
+          message: entry.filename || entry.url,
+        });
+      }
+      activeFilter.set("all");
+    } catch (err) {
+      showToast({ kind: "error", title: "Couldn't re-download", message: String(err) });
     }
   }
 
@@ -845,6 +908,7 @@
         bind:this={topbar}
         title={viewTitle}
         subtitle={viewSubtitle}
+        searchPlaceholder={isHistory ? "Search history" : "Search downloads"}
         on:add={focusComposer}
       />
 
@@ -854,6 +918,18 @@
           <ActivityCard />
         </div>
 
+        {#if isHistory}
+          <HistoryView
+            entries={historyVisible}
+            total={$historyEntries.length}
+            loading={$historyLoading}
+            error={$historyError}
+            query={query}
+            on:redownload={onHistoryRedownload}
+            on:refresh={() => void loadHistory()}
+            on:clearsearch={clearSearch}
+          />
+        {:else}
         <section class="queue" aria-labelledby="queue-title">
           <header class="queue-head">
             <div class="queue-title">
@@ -899,6 +975,7 @@
             </div>
           {/if}
         </section>
+        {/if}
       </div>
     </main>
   </div>

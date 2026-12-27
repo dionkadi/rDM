@@ -7,6 +7,7 @@ import type {
  BrowserKind,
  CookieImportResult,
  Download,
+ HistoryEntry,
  MergeResult,
  ProxyMode,
  Settings,
@@ -85,6 +86,11 @@ export function addLocalFiles(paths: string[]): Promise<LocalImportResult> {
 
 export function listDownloads(): Promise<Download[]> {
  return invoke("list_downloads");
+}
+
+/** Read the completion history, newest first (capped engine-side). */
+export function listHistory(limit = 500, offset = 0): Promise<HistoryEntry[]> {
+ return invoke("list_history", { limit, offset });
 }
 
 export function getDownload(id: string): Promise<Download | null> {

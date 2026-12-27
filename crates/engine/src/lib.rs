@@ -35,7 +35,7 @@ pub use dash::{DashError, Manifest as DashManifest, Selection as DashSelection, 
 pub use limiter::{CombinedLimiter, TokenBucket};
 pub use manager::{DownloadEvent, DownloadManager, EventSink, RunContext};
 pub use media::{plan as plan_media, MediaPlan, MergeError, MergeOutcome, PartKind};
-pub use model::{Category, ChecksumAlgorithm, ChecksumSpec, ChunkState, Download, DownloadId, DownloadStatus, MediaKind, Settings};
+pub use model::{Category, ChecksumAlgorithm, ChecksumSpec, ChunkState, Download, DownloadId, DownloadStatus, HistoryEntry, MediaKind, Settings};
 pub use scheduler::DownloadScheduler;
 pub use storage::{Storage, StorageError};
 pub use task::{file_digest, layout_for_resume, run_download, sha256_of, TaskState};

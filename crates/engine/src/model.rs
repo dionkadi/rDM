@@ -322,6 +322,24 @@ pub const PRIORITY_LOW: u8 = 0;
 pub const PRIORITY_NORMAL: u8 = 1;
 pub const PRIORITY_HIGH: u8 = 2;
 
+/// One completed download in the append-only `history` table.
+///
+/// History is written once when a download finishes and survives the
+/// download row's removal. The History view reads it to offer
+/// "download again" after an item has been cleaned out of the queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub id: i64,
+    pub download_id: Option<String>,
+    pub url: String,
+    pub filename: String,
+    pub size: Option<u64>,
+    pub finished_at: Option<String>,
+    pub category: Option<String>,
+    pub checksum_ok: Option<bool>,
+}
+
 impl Download {
     /// Create a fresh, queued download for `url` with a generated id.
     pub fn new(url: impl Into<String>) -> Self {

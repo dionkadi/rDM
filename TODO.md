@@ -57,7 +57,7 @@ These are the ones users will hit the first day and notice as missing.
 - [ ] **CAPTCHA solving flow** — "browser hand-off" mode, opens URL in default browser, "I've solved it — retry" button. Optional anti-captcha service integration (user-supplied API key).
 - [ ] **Site / host presets** — JSON files in `~/.config/DM/presets/` (or community repo) for site-specific extraction recipes. Extensible plugin model for yt-dlp integration.
 - [ ] **Differential / delta updates** — store SHA-256 + mtime, skip download if `Last-Modified` / `ETag` matches.
-- [ ] **Download archive / history view** — surface the existing append-only `history` table as a History sidebar view with "re-download" button.
+- [x] **Download archive / history view** — surface the existing append-only `history` table as a History sidebar view with "re-download" button. *(Sidebar → Archive → History reads `history` newest-first via `Storage::list_history` + the `list_history` Tauri command (500-row page, capped at 5 000), showing filename, source, finish time, size, category and checksum badge; the search box filters filename/URL; "Again" queues the URL (or re-imports a `file://` entry) and switches to All. It reloads when a download completes while open; preview mode shows seeded entries.)*
 - [ ] **Site-specific retry rules** — `site_rules: HashMap<String, SiteRule>` (concurrency, retry_backoff_ms, max_retries), match by host, wire into scheduler.
 
 ---

@@ -69,7 +69,8 @@ export type FilterKey =
   | "archive"
   | "document"
   | "image"
-  | "binary";
+  | "binary"
+  | "history";
 
 export const FILTER_LABELS: Record<FilterKey, string> = {
   all: "All downloads",
@@ -84,6 +85,7 @@ export const FILTER_LABELS: Record<FilterKey, string> = {
   document: "Documents",
   image: "Images",
   binary: "Software",
+  history: "History",
 };
 
 export const activeFilter = writable<FilterKey>("all");

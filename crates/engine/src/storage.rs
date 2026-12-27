@@ -1,7 +1,7 @@
 //! SQLite persistence for downloads, history, categories and settings (rusqlite,
 //! bundled so no system SQLite is required).
 
-use crate::model::{Category, Download, DownloadStatus, Settings};
+use crate::model::{Category, Download, DownloadStatus, HistoryEntry, Settings};
 use rusqlite::{params, Connection};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -304,6 +304,41 @@ impl Storage {
         Ok(())
     }
 
+    /// Read the append-only history log, newest first.
+    ///
+    /// `offset`/`limit` page through a long archive without loading all
+    /// of it; the Tauri command caps the page size.
+    pub fn list_history(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<HistoryEntry>, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, download_id, url, filename, size, finished_at, category, checksum_ok
+             FROM history ORDER BY id DESC LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![limit as i64, offset as i64], |row| {
+            let size: Option<i64> = row.get(4)?;
+            let checksum: Option<i64> = row.get(7)?;
+            Ok(HistoryEntry {
+                id: row.get(0)?,
+                download_id: row.get(1)?,
+                url: row.get(2)?,
+                filename: row.get(3)?,
+                size: size.and_then(|v| u64::try_from(v).ok()),
+                finished_at: row.get(5)?,
+                category: row.get(6)?,
+                checksum_ok: checksum.map(|v| v != 0),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn get_settings(&self) -> Result<Option<Settings>, StorageError> {
         let conn = self.inner.lock().unwrap();
         let v: Option<String> = conn
@@ -576,5 +611,36 @@ mod tests {
         db.save_settings(&s).unwrap();
         let loaded = db.get_settings().unwrap().unwrap();
         assert_eq!(loaded.max_concurrent_downloads, s.max_concurrent_downloads);
+    }
+
+    #[test]
+    fn history_is_listed_newest_first_with_optional_fields() {
+        let db = Storage::open_memory().unwrap();
+        for i in 0..3 {
+            db.add_history(
+                Some(&format!("d{i}")),
+                &format!("https://example.com/{i}"),
+                &format!("f{i}.bin"),
+                Some(100 + i),
+                &format!("2026-01-0{}T00:00:00Z", i + 1),
+                if i == 1 { Some("video") } else { None },
+                if i == 2 { Some(false) } else { None },
+            )
+            .unwrap();
+        }
+        let all = db.list_history(10, 0).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].filename, "f2.bin", "newest row first");
+        assert_eq!(all[0].url, "https://example.com/2");
+        assert_eq!(all[0].size, Some(102));
+        assert_eq!(all[0].checksum_ok, Some(false));
+        assert_eq!(all[0].finished_at.as_deref(), Some("2026-01-03T00:00:00Z"));
+        assert_eq!(all[1].category.as_deref(), Some("video"));
+        assert_eq!(all[2].size, Some(100));
+
+        let page = db.list_history(1, 1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].filename, "f1.bin");
+        assert!(db.list_history(10, 10).unwrap().is_empty());
     }
 }

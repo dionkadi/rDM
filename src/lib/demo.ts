@@ -1,7 +1,7 @@
 // Preview data for `npm run dev` (no Tauri runtime). Kept out of the
 // production paths: only App and the add action branch into this module
 // when the backend probe fails.
-import type { Download } from "./types";
+import type { Download, HistoryEntry } from "./types";
 import { downloads } from "./stores/downloads";
 import { filenameFromUrl } from "./utils/formatters";
 
@@ -132,6 +132,54 @@ export function seedDemo(): Download[] {
       status: "error",
       error: "Connection reset by peer",
     }),
+  ];
+}
+
+/** Preview-mode history: the same archive shape the engine returns. */
+export function seedHistory(): HistoryEntry[] {
+  const now = Date.now();
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  return [
+    {
+      id: 4,
+      downloadId: "demo-h1",
+      url: "https://cdn.example.com/ubuntu-24.04.2-desktop-amd64.iso",
+      filename: "ubuntu-24.04.2-desktop-amd64.iso",
+      size: 5_800_000_000,
+      finishedAt: at(42),
+      category: null,
+      checksumOk: true,
+    },
+    {
+      id: 3,
+      downloadId: "demo-h2",
+      url: "https://cdn.example.com/design-assets.zip",
+      filename: "design-assets.zip",
+      size: 184_000_000,
+      finishedAt: at(210),
+      category: null,
+      checksumOk: null,
+    },
+    {
+      id: 2,
+      downloadId: "demo-h3",
+      url: "https://cdn.example.com/podcast-episode-12.mp3",
+      filename: "podcast-episode-12.mp3",
+      size: 48_200_000,
+      finishedAt: at(1_460),
+      category: "audio",
+      checksumOk: null,
+    },
+    {
+      id: 1,
+      downloadId: "demo-h4",
+      url: "https://cdn.example.com/report-2026.pdf",
+      filename: "report-2026.pdf",
+      size: 2_300_000,
+      finishedAt: at(2_820),
+      category: "document",
+      checksumOk: false,
+    },
   ];
 }
 

@@ -11,6 +11,7 @@
 
   export let title: string = "All downloads";
   export let subtitle: string = "";
+  export let searchPlaceholder: string = "Search downloads";
 
   const dispatch = createEventDispatcher<{ add: void }>();
   let searchEl: HTMLInputElement | null = null;
@@ -30,7 +31,7 @@
     // Search is a library-wide action. If the user starts typing while a
     // status/category filter is active, widen to all so results aren't
     // silently hidden behind the filter.
-    if ($searchQuery.trim() && $activeFilter !== "all") {
+    if ($searchQuery.trim() && $activeFilter !== "all" && $activeFilter !== "history") {
       activeFilter.set("all");
     }
   }
@@ -57,7 +58,7 @@
   <div class="actions">
     <label class="search">
       <span class="search-icon"><Icon name="search" size={17} /></span>
-      <span class="sr-only">Search downloads</span>
+      <span class="sr-only">{searchPlaceholder}</span>
       <input
         bind:this={searchEl}
         type="text"
@@ -69,7 +70,7 @@
             clearSearch();
           }
         }}
-        placeholder="Search downloads"
+        placeholder={searchPlaceholder}
         autocomplete="off"
         spellcheck="false"
         aria-keyshortcuts="/"

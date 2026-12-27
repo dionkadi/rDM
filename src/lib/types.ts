@@ -78,6 +78,19 @@ export interface Category {
  directory: string;
 }
 
+/** One row of the append-only completion log (`history` table). */
+export interface HistoryEntry {
+ id: number;
+ downloadId: string | null;
+ url: string;
+ filename: string;
+ size: number | null;
+ /** RFC 3339 timestamp, or null for a legacy row. */
+ finishedAt: string | null;
+ category: string | null;
+ checksumOk: boolean | null;
+}
+
 export interface Settings {
  maxConcurrentDownloads: number;
  connectionsPerDownload: number;

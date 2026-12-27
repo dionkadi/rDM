@@ -169,6 +169,7 @@ fn main() {
             commands::add_download,
             commands::add_local_files,
             commands::list_downloads,
+            commands::list_history,
             commands::get_download,
             commands::pause_download,
             commands::resume_download,

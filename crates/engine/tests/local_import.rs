@@ -52,6 +52,13 @@ async fn a_dropped_local_file_is_copied_into_the_download_folder() {
     assert_eq!(done.downloaded, payload.len() as u64);
     assert_eq!(done.total_size, Some(payload.len() as u64));
     assert!(source.is_file(), "the source is copied, never moved or deleted");
+
+    let history = mgr.history(10, 0).expect("history readable");
+    assert_eq!(history.len(), 1, "completion is recorded in the archive");
+    assert_eq!(history[0].filename, "report.pdf");
+    assert_eq!(history[0].url, done.url);
+    assert_eq!(history[0].size, Some(payload.len() as u64));
+
     let leftovers: Vec<_> = std::fs::read_dir(out_dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())

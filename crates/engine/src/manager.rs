@@ -634,6 +634,15 @@ impl DownloadManager {
         self.inner.settings.read().unwrap().clone()
     }
 
+    /// Read the append-only completion log, newest first.
+    pub fn history(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<crate::model::HistoryEntry>, crate::storage::StorageError> {
+        self.inner.storage.list_history(limit, offset)
+    }
+
     pub fn list(&self) -> Vec<Download> {
         let tasks = self.inner.tasks.lock().unwrap();
         let mut out: Vec<Download> = tasks

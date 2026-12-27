@@ -6,6 +6,7 @@
   import * as api from "../api";
   import {
     activeFilter,
+    clearSelection,
     demoMode,
     extensionStatus,
     FILTER_LABELS,
@@ -140,6 +141,24 @@
         {/each}
       </nav>
     {/if}
+
+    <nav class="group" aria-label="Archive">
+      <span class="group-label">Archive</span>
+      <button
+        class="nav-item"
+        class:active={$activeFilter === "history"}
+        type="button"
+        aria-pressed={$activeFilter === "history"}
+        title="Completed downloads you can download again"
+        on:click={() => {
+          activeFilter.set("history");
+          clearSelection();
+        }}
+      >
+        <span class="nav-icon"><Icon name="clock" size={18} /></span>
+        <span class="label">History</span>
+      </button>
+    </nav>
   </div>
 
   <div class="bridge" title={$demoMode ? "Preview data — no desktop bridge" : $extensionStatus.lastError ?? $extensionStatus.lastActivity}>

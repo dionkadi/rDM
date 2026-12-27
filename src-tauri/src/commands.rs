@@ -2,7 +2,9 @@
 //! held in managed state.
 
 use dm_engine::manager::DownloadManager;
-use dm_engine::model::{AuthSpec, ChecksumSpec, Download, DownloadStatus, ProxyMode, Settings};
+use dm_engine::model::{
+    AuthSpec, ChecksumSpec, Download, DownloadStatus, HistoryEntry, ProxyMode, Settings,
+};
 use dm_engine::protocol;
 use dm_engine::cookies;
 use tauri::State;
@@ -265,6 +267,20 @@ fn unique_save_path(
 #[tauri::command]
 pub fn list_downloads(state: State<'_, DownloadManager>) -> Vec<Download> {
     state.list()
+}
+
+/// Read the append-only completion history, newest first. `limit` is
+/// capped so a very long archive cannot be pulled in one response; the
+/// History view asks for the newest 500 by default.
+#[tauri::command]
+pub fn list_history(
+    state: State<'_, DownloadManager>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<HistoryEntry>, String> {
+    let limit = limit.unwrap_or(500).min(5_000) as usize;
+    let offset = offset.unwrap_or(0) as usize;
+    state.history(limit, offset).map_err(|e| e.to_string())
 }
 
 /// Look up a single download by id.
