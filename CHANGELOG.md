@@ -14,7 +14,7 @@ remains the detailed source of truth.
 > ship breaking changes between minor versions. Once we hit 1.0.0 we
 > commit to the SemVer stability guarantees.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-27
 
 ### Added — DASH manifests, HLS audio renditions, adaptive HLS concurrency
 

@@ -11,7 +11,7 @@ prefers this file and falls back to the changelog section for versions
 without notes here, so a release body is concise when notes exist and
 complete when they don't.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-27
 
 ### Added
 
