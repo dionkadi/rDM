@@ -62,7 +62,8 @@ Boundary rule: a fact has one canonical home — user-facing prose (features, in
    ┌──────────────────────────────────────────────┐
    │ crates/engine (UI-agnostic, no Tauri)        │
    │  DownloadManager / Scheduler / Limiter /     │
-   │  Control / Protocol / Chunk / HLS / Media /  │
+   │  Control / Protocol / Chunk / HLS / DASH /   │
+   │  Media /                                     │
    │  Storage (rusqlite bundled) / Config         │
    └──────────────────────────────────────────────┘
                           ▲
@@ -92,7 +93,7 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
-Demo mode simulates progress locally so you can exercise the layout, filters, command palette, and settings without the engine.
+Demo mode simulates progress locally and seeds history/settings, so you can exercise the layout, filters, command palette, settings, history and bandwidth schedule without the engine.
 
 ### Run the full app
 
@@ -106,12 +107,23 @@ The first build is slow (Tauri webview bindings + engine + native host); later b
 ### Run tests
 
 ```bash
-cargo test -p dm-engine        # engine unit + integration + HLS suites
+cargo test -p dm-engine        # engine unit + integration + HLS/DASH suites
 npm run check                  # svelte-check (0 errors / 0 warnings)
+npm test                       # vitest: store/component/util tests (jsdom)
+node scripts/check-css-vars.mjs
 cd browser-extension && node --test test/*.test.mjs
 ```
 
 The engine integration suite spins up an in-process HTTP/1.1 server with `Range` support and drives the real `DownloadManager` end-to-end.
+
+Optional slow path (writes a multi-GiB file; ignored by default):
+
+```bash
+cargo test -p dm-engine --test large_download -- --ignored --nocapture
+# smoke it with a smaller file / scratch disk:
+DM_LARGE_DOWNLOAD_BYTES=67108864 DM_LARGE_DOWNLOAD_DIR=/path/to/scratch \
+  cargo test -p dm-engine --test large_download -- --ignored --nocapture
+```
 
 ### Build a release binary
 
@@ -155,7 +167,7 @@ The current build is **ad-hoc signed** (no Developer ID). On first launch macOS 
 
 ### Pre-flight CI
 
-Every push to `main` and every PR runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo check --all-targets`, the engine lib tests plus the ghost-row integration gate, `svelte-check`, the production frontend build, the CSS-var lint, the release-notes extractor self-test, and the extension's manifest/syntax/regression checks.
+Every push to `main` and every PR runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): `cargo check --all-targets`, the engine lib tests plus the ghost-row integration gate, `svelte-check`, `npm test` (Vitest), the production frontend build, the CSS-var lint, the release-notes extractor self-test, and the extension's manifest/syntax/regression checks.
 
 ### Local packaging (extension only)
 
@@ -204,7 +216,7 @@ DM/
 1. Read [`AGENTS.md`](AGENTS.md) — conventions, invariants, and the exact verification commands.
 2. UX work: start with [`src/app.css`](src/app.css) and the component you're changing; keep both themes and the reduced-motion / reduced-transparency / increased-contrast branches intact.
 3. Engine changes: extend the integration tests in `crates/engine/tests/` and mirror any new field end-to-end (Rust model → storage → Tauri events → TS types → UI).
-4. Before pushing: `npm run check` (0 errors / 0 warnings), `cargo test -p dm-engine`, and — for extension changes — `node --test browser-extension/test/*.test.mjs`.
+4. Before pushing: `npm run check` (0 errors / 0 warnings), `npm test`, `cargo test -p dm-engine`, and — for extension changes — `node --test browser-extension/test/*.test.mjs`.
 
 ## License
 

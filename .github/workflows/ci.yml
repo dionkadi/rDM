@@ -122,6 +122,11 @@ jobs:
         # is set; the project treats warnings as errors by convention.
         run: npm run check
 
+      - name: Frontend tests (Vitest)
+        # Store/component and pure-helper tests run in jsdom via
+        # @testing-library/svelte; `npm test` is `vitest run`.
+        run: npm test
+
       - name: CSS custom-property guard
         # Neither svelte-check nor the build looks inside `var(--x)`.
         # An undefined custom property silently invalidates the whole

@@ -16,6 +16,92 @@ remains the detailed source of truth.
 
 ## [Unreleased]
 
+### Added — DASH manifests, HLS audio renditions, adaptive HLS concurrency
+
+- **DASH `.mpd` downloads work end to end.** DM parses `SegmentTemplate`
+  (`$Number$` / `$Time$` / `SegmentTimeline`), `SegmentList` (including
+  `mediaRange`), `SegmentBase` and `BaseURL`, picks the best video and audio
+  representations, fetches their segments with the HLS segment pipeline
+  (retry, limiter, per-segment resume) and merges the two tracks with ffmpeg
+  into one `.mp4` (`.mkv` fallback). The merged file is verified with ffprobe
+  (at least one video **and** one audio stream) or deleted and refused. A
+  manifest that declares `ContentProtection` is refused with the protection
+  scheme in the message — DRM and SAMPLE-AES are deliberately unsupported.
+- **HLS masters with a separate audio rendition are no longer refused.** The
+  video variant and the audio playlist are both downloaded and muxed into one
+  MP4 with ffmpeg. Without ffmpeg the download fails with a clear "install
+  ffmpeg" message instead of producing a silent file.
+- **HLS segment concurrency adapts at runtime.** The first ~20% of a playlist
+  (capped at six segments) runs on one connection to establish a baseline;
+  DM then fans out to the configured concurrency for one comparison window,
+  estimates aggregate throughput from the average segment rate × concurrency
+  and picks the concurrency the scaling EWMA supports. Retries above 12.5% of
+  a window halve it, and the controller never grows back. Short playlists and
+  `connections_per_download = 1` keep the fixed behaviour.
+
+### Added — history view, bandwidth schedule, local-file import
+
+- **History view.** Sidebar → Archive → History reads the append-only
+  `history` table newest-first (paged, capped at 5 000 rows) with filename,
+  source, finish time, size, category and a checksum badge. The search box
+  filters by filename/URL; "Again" queues the URL again (or re-imports a
+  dropped local file's `file://` entry) and returns to All downloads. The view
+  reloads when a download completes while it is open.
+- **Time-of-day bandwidth schedule.** Settings → Schedule now edits local-time
+  windows such as 18:00–24:00 → 100 MB/s and 00:00–09:00 → unlimited. While a
+  window is active its cap overrides the global limit; overlapping windows use
+  the strictest cap; an active window with an empty limit means unlimited and
+  overrides a base global limit; outside every window the global limit
+  applies. The engine applies the effective rate at startup, on settings or
+  limit changes and on the 15 s scheduler tick, and the Activity card marks a
+  scheduled cap. The existing timed-download window now also interprets its
+  times as local time (it used UTC before).
+- **Local files dropped from another app are imported.** A `file://` URL, an
+  absolute path or a Tauri native file drop is copied into the default
+  download folder with the same `.part` + atomic-rename, pause/cancel, speed
+  limit, progress persistence, checksum and history behaviour as an HTTP
+  download. Name collisions get `name (n).ext`; a local `.m3u8` / `.mpd` file
+  is copied verbatim rather than treated as a manifest.
+- **Paste or drop several URLs at once.** The composer, clipboard monitor and
+  window drop split on whitespace/newlines, drop non-URL tokens, remove
+  duplicates and queue the batch. Rejected URLs stay in the composer for a
+  retry; a checksum can only be applied to a single URL.
+
+### Changed — accessibility and keyboard behaviour
+
+- **Keyboard and screen-reader pass.** The download queue exposes list
+  semantics (`role="list"` / `listitem` with `aria-setsize` / `aria-posinset`,
+  the list equivalent of the table-only `aria-rowcount` / `rowindex`); the
+  Activity summary is a polite `role="status"` live region with `aria-busy`
+  while transfers run; the modal focus trap skips `tabindex="-1"`, `inert` and
+  `aria-hidden` subtrees and recovers orphaned focus. The command palette uses
+  `aria-activedescendant`, the Auth sheet tabs use roving `tabindex` plus
+  Arrow/Home/End, and Alt+↑/↓ reorders the focused row from anywhere in it
+  (except text fields) and announces the new position.
+
+### Fixed — ffprobe stream-count parsing
+
+- **A merged file whose video stream carried side data could be rejected as
+  "no video stream".** `probe_stream_counts` parsed ffprobe's CSV output,
+  which prints an extra empty field in that case (`video,`), and
+  transport-stream output also lists program streams a second time. It now
+  reads the top-level JSON `streams` array.
+
+### Tests
+
+- **Frontend tests use Vitest + `@testing-library/svelte` + jsdom.** The
+  selection state machine, `SelectionBar` bulk actions, `DownloadCard` select
+  events and the URL / history / schedule helpers are covered (21 tests);
+  `npm test` runs them, and CI runs `npm test` alongside `svelte-check` and the
+  production build.
+- **Engine hard paths.** The 416 → plain-GET fallback is pinned; resume now
+  also has a partially-completed-middle-chunk test; a 10 GiB chunked-download
+  test is available as an explicitly ignored test
+  (`DM_LARGE_DOWNLOAD_BYTES` / `DM_LARGE_DOWNLOAD_DIR` override size and
+  scratch disk; the same path was smoke-tested at 64 MiB across four chunks).
+  HLS has unit and integration tests for both the per-connection-throttled
+  and the aggregate-capped edge.
+
 ### Changed — Liquid Glass interface
 
 - **A ground-up UI/UX redesign replaces the ledger interface.** The app now

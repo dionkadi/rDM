@@ -9,9 +9,7 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "test": "node --test test/*.test.mjs && vitest run",
-    "test:unit": "node --test test/*.test.mjs",
-    "test:dom": "vitest run",
+    "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {

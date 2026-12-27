@@ -37,9 +37,9 @@ npm install
 npm run dev            # Vite on http://localhost:5173 (Tauri expects this exact URL)
 npm run build          # → dist/
 npm run check          # svelte-check — must be 0 errors / 0 warnings
-npm test               # node pure-util tests + vitest (jsdom) component/store tests
+npm test               # vitest (jsdom): store/component + URL/history/schedule util tests
 
-# Engine tests (unit + integration + HLS)
+# Engine tests (unit + integration + HLS/DASH)
 cargo test -p dm-engine
 cargo test -p dm-engine --test integration remove_while_downloading   # CI gate for the remove/cancel race
 cargo test -p dm-engine --test large_download -- --ignored            # 10 GiB slow test; DM_LARGE_DOWNLOAD_BYTES=67108864 for a smoke run
@@ -62,7 +62,7 @@ node scripts/check-css-vars.mjs
 # src-tauri/probe-listener/ — excluded from the workspace, never ships
 ```
 
-**Before claiming done:** `npm run check` clean, `cargo test -p dm-engine` green, and — if you touched extension code — `node --test test/*.test.mjs` green. If you fixed an extension bug, add **both** a regression test and a mutation in `test/mutation-check.mjs`.
+**Before claiming done:** `npm run check` clean, `npm test` green, `cargo test -p dm-engine` green, and — if you touched extension code — `node --test test/*.test.mjs` green. If you fixed an extension bug, add **both** a regression test and a mutation in `test/mutation-check.mjs`.
 
 ## Engine architecture (compressed)
 

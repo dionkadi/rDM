@@ -13,6 +13,30 @@ complete when they don't.
 
 ## [Unreleased]
 
+### Added
+
+- **DASH `.mpd` downloads and HLS masters with a separate audio rendition now
+  produce one playable file.** DASH handles `SegmentTemplate`, `SegmentList`,
+  `SegmentBase` and `BaseURL`, selects the best video and audio
+  representations and muxes them with ffmpeg (ffprobe-verified); DRM and
+  SAMPLE-AES manifests are refused with a reason.
+- **Adaptive HLS segment concurrency.** DM measures the first few segments on
+  one connection, fans out for one comparison window, and steps down when an
+  edge caps aggregate throughput or retries climb.
+- **History view.** Archive → History lists completed downloads newest-first,
+  searchable, with a "download again" button.
+- **Time-of-day bandwidth schedule.** Override the global speed cap in
+  local-time windows (18:00–24:00 → 100 MB/s, 00:00–09:00 → unlimited); the
+  Schedule tab edits the windows and shows the current effective cap.
+- **Batch and local input.** Paste or drop several URLs at once (deduped), and
+  drop local files from another app to copy them into the download folder.
+
+### Fixed
+
+- **Merged video+audio files are no longer rejected as "no video stream"**
+  when ffprobe reports side data for the video stream or lists transport
+  stream programs twice.
+
 ### Changed
 
 - **A new Liquid Glass interface.** A ground-up redesign replaces the old
@@ -21,6 +45,12 @@ complete when they don't.
   sheets, a command palette and a matching extension popup. Motion and
   materials adapt to reduced-motion, reduced-transparency and
   increased-contrast preferences.
+- **Keyboard and screen-reader pass.** The queue uses list semantics with
+  position/count information, the Activity summary is a polite live status
+  with `aria-busy`, modal focus traps skip hidden controls and recover lost
+  focus, the command palette has `aria-activedescendant`, and Alt+↑/↓ reorders
+  the focused row with an announcement. Timed downloads now use local time
+  (previously UTC).
 
 ## [0.8.0] - 2026-11-16
 
