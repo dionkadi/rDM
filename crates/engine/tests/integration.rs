@@ -601,6 +601,62 @@ async fn resume_after_crash_finishes_with_correct_bytes() {
     assert_eq!(written, payload, "resumed file bytes do not match the source payload");
 }
 
+/// Resume with a *middle* chunk partially written. The fully-covered
+/// chunks must be skipped (a malformed `bytes=N-N-1` range would be
+/// rejected by the server and corrupt/restart the transfer), the partial
+/// chunk must continue from its saved offset, and the output must be
+/// byte-identical to the source.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resume_with_a_partially_completed_middle_chunk_skips_covered_work() {
+    let port = spawn_server(0, 1);
+    let tmp_dir = tempfile::tempdir().expect("tempdir");
+    let out_path = tmp_dir.path().join("out.bin");
+    let payload = large_payload();
+    let total = payload.len() as u64;
+
+    let mut d = Download::new(format!("http://127.0.0.1:{port}/file.bin"));
+    d.id = "middle".into();
+    d.save_path = out_path.clone();
+    d.total_size = Some(total);
+    d.can_resume = true;
+    d.status = DownloadStatus::Downloading;
+    let mut chunks = layout_for_resume(total, 8);
+    assert!(
+        chunks.len() >= 4,
+        "expected a multi-chunk layout, got {}",
+        chunks.len()
+    );
+    let covered_first_two = chunks[1].end + 1;
+    let chunk_len = chunks[2].end - chunks[2].start + 1;
+    let partial = chunk_len / 3;
+    assert!(partial > 0 && partial < chunk_len);
+    chunks[0].downloaded = chunks[0].end - chunks[0].start + 1;
+    chunks[1].downloaded = chunks[1].end - chunks[1].start + 1;
+    chunks[2].downloaded = partial;
+    let on_disk = covered_first_two + partial;
+    assert_eq!(on_disk, chunks[2].start + partial);
+    d.downloaded = on_disk;
+    d.chunks = chunks;
+    std::fs::write(d.part_path(), &payload[..on_disk as usize]).expect("seed .part");
+
+    let storage = Storage::open_memory().expect("memory storage");
+    storage.save_download(&d).expect("seed row");
+    let mgr = DownloadManager::with_settings(storage, Settings::default());
+    mgr.start().await;
+
+    let done = wait_until_downloaded(&mgr, "middle").await;
+    assert_eq!(
+        done.status,
+        DownloadStatus::Completed,
+        "resumed download did not complete: status={:?} err={:?}",
+        done.status,
+        done.error
+    );
+    let written = std::fs::read(&out_path).expect("output file exists");
+    assert_eq!(written.len(), payload.len());
+    assert_eq!(written, payload, "middle-chunk resume wrote wrong bytes");
+}
+
 /// Cancellation must persist whatever progress was made. The
 /// aggregator's final flush guarantees that even if the user hits
 /// Cancel the instant the transfer starts, the row records the

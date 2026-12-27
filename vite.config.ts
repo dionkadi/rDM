@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 // Tauri expects a fixed dev-server port and no cleared screen.
@@ -17,4 +17,9 @@ export default defineConfig({
     sourcemap: false,
   },
   envPrefix: ["VITE_", "TAURI_"],
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.ts"],
+    setupFiles: ["./test/setup-dom.ts"],
+  },
 });

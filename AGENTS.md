@@ -37,11 +37,12 @@ npm install
 npm run dev            # Vite on http://localhost:5173 (Tauri expects this exact URL)
 npm run build          # → dist/
 npm run check          # svelte-check — must be 0 errors / 0 warnings
-npm test               # frontend pure-util tests (node --test test/*.test.mjs)
+npm test               # node pure-util tests + vitest (jsdom) component/store tests
 
 # Engine tests (unit + integration + HLS)
 cargo test -p dm-engine
 cargo test -p dm-engine --test integration remove_while_downloading   # CI gate for the remove/cancel race
+cargo test -p dm-engine --test large_download -- --ignored            # 10 GiB slow test; DM_LARGE_DOWNLOAD_BYTES=67108864 for a smoke run
 
 # Full build (frontend bundle + embedded assets + installers)
 npm run tauri build   # → target/release/dm-tauri and target/release/bundle/*

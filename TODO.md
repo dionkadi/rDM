@@ -70,8 +70,8 @@ These are the ones users will hit the first day and notice as missing.
 - [ ] **Internationalization** — `svelte-i18n` + `locales/` folder. Non-English users are a majority of the addressable market.
 - [x] **Accessibility audit** — `aria-rowcount`/`rowindex`, `aria-busy` on live region, focus traps in modals, full keyboard nav, drag-reorder keyboard alternative (Alt+↑/↓). *(The queue is an interactive list, so it uses `role="list"`/`listitem` with `aria-setsize`/`aria-posinset` — the list equivalent of rowcount/rowindex, which ARIA only defines for tables/grids. The Activity summary is a polite `role="status"` live region that is `aria-busy` while transfers run. `focusTrap` skips `tabindex="-1"` and `inert`/`aria-hidden` subtrees and recovers orphaned focus. The command palette uses `aria-activedescendant`; AuthSheet tabs use roving `tabindex` plus Arrow/Home/End; Alt+↑/↓ reorders from anywhere in a row (except text fields) and announces the new position.)*
 - [ ] **Conflict resolution for batch / multi-source downloads** — detect same target path, surface prompt, "first writer wins, second writer pauses with a clear error".
-- [ ] **Real testing of the hard paths**
-  - [ ] `Range:`-unfriendly server (returns 416) → asserts open-ended path
-  - [ ] Chunk layout with a partially-completed chunk on resume
-  - [ ] 10 GB-scale download in chunks (slow CI, once)
-  - [ ] Frontend `vitest` + `@testing-library/svelte` smoke tests for the bulk-selection state machine
+- [x] **Real testing of the hard paths**
+  - [x] `Range:`-unfriendly server (returns 416) → asserts open-ended path *(`tests/proxy_strict_range.rs::proxy_416_triggers_fallback_to_plain_get`.)*
+  - [x] Chunk layout with a partially-completed chunk on resume *(`tests/integration.rs::resume_after_crash_finishes_with_correct_bytes`, plus `resume_with_a_partially_completed_middle_chunk_skips_covered_work` for skipped full chunks + a resumed middle chunk.)*
+  - [x] 10 GB-scale download in chunks (slow CI, once) *(`tests/large_download.rs`, `#[ignore]`d; default 10 GiB, `DM_LARGE_DOWNLOAD_BYTES` / `DM_LARGE_DOWNLOAD_DIR` overrides. The same path was smoke-verified at 64 MiB: 4 chunks, byte samples checked.)*
+  - [x] Frontend `vitest` + `@testing-library/svelte` smoke tests for the bulk-selection state machine *(`src/lib/stores/ui.test.ts` covers select/toggle/range/select-all/prune; `SelectionBar.test.ts` and `DownloadCard.test.ts` render the bar/card and assert bulk action and select events. `test/setup-dom.ts` mocks `matchMedia`/rAF. `npm test` runs the Node tests and Vitest.)*
