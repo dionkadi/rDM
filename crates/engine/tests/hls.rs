@@ -766,3 +766,188 @@ async fn a_master_with_a_separate_audio_rendition_is_muxed_into_one_mp4() {
         .collect();
     assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
 }
+
+/// A serialized origin models an edge/account cap: concurrency buys no
+/// extra aggregate throughput, every request waits behind the others.
+/// The adaptive controller should compare the fan-out window with the
+/// single-connection baseline and drop the concurrency for the rest of
+/// the playlist.
+fn serve_serialized(assets: HashMap<String, Asset>, delay: Duration) -> u16 {
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let assets = Arc::new(assets);
+    let gate = Arc::new(Mutex::new(()));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut socket) = stream else { break };
+            let assets = Arc::clone(&assets);
+            let gate = Arc::clone(&gate);
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    match socket.read(&mut byte) {
+                        Ok(0) => break,
+                        Ok(_) => {
+                            buf.push(byte[0]);
+                            if buf.ends_with(b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => return,
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf);
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let _guard = gate.lock().unwrap();
+                std::thread::sleep(delay);
+                let (status, content_type, body) = match assets.get(path) {
+                    Some(asset) => ("200 OK", asset.content_type, asset.body.clone()),
+                    None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes());
+                let _ = socket.write_all(&body);
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn adaptive_concurrency_steps_down_on_an_edge_that_caps_aggregate_throughput() {
+    use dm_engine::manager::DownloadEvent;
+    use std::sync::{Arc, Mutex};
+
+    const COUNT: usize = 40;
+    const SEG: usize = 4096;
+
+    let mut assets = HashMap::new();
+    let mut body = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+    let mut expected: Vec<u8> = Vec::new();
+    for i in 0..COUNT {
+        let bytes: Vec<u8> = (0..SEG).map(|n| ((n + i * 7) % 251) as u8).collect();
+        assets.insert(format!("/segment_{i:03}.ts"), segment(bytes.clone()));
+        expected.extend_from_slice(&bytes);
+        body.push_str(&format!("#EXTINF:2.0,\nsegment_{i:03}.ts\n"));
+    }
+    body.push_str("#EXT-X-ENDLIST\n");
+    assets.insert("/index.m3u8".to_string(), playlist(body));
+
+    let port = serve_serialized(assets, Duration::from_millis(40));
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::new(Storage::open_memory().unwrap());
+
+    // Capture the active-fetch count of every progress snapshot.
+    let snapshots: Arc<Mutex<Vec<(usize, usize)>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let snapshots = Arc::clone(&snapshots);
+        mgr.set_event_sink(Arc::new(move |event: DownloadEvent| {
+            if let DownloadEvent::Progress(d) = event {
+                if let Some(sp) = d.segment_progress {
+                    snapshots.lock().unwrap().push((sp.done, sp.active));
+                }
+            }
+        }));
+    }
+
+    let id = add(
+        &mgr,
+        dir.path(),
+        format!("http://127.0.0.1:{port}/index.m3u8"),
+        "adaptive.m3u8",
+    );
+    let done = wait_done(&mgr, &id, Duration::from_secs(60)).await;
+    assert_eq!(done.status, DownloadStatus::Completed, "{:?}", done.error);
+    assert_eq!(std::fs::read(dir.path().join("adaptive.ts")).unwrap(), expected);
+
+    // probe = 6 segments, comparison window = 16 -> the first batch after
+    // the window starts at done >= 22. On this capped origin the
+    // controller should have dropped well below the 8-connection fan-out.
+    let late: Vec<(usize, usize)> = snapshots
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|(done, _)| *done >= 22)
+        .collect();
+    assert!(!late.is_empty(), "no late progress snapshots were emitted");
+    let max_late = late.iter().map(|(_, active)| *active).max().unwrap_or(0);
+    assert!(
+        max_late <= 2,
+        "adaptive concurrency should have stepped down after the capped window; \
+         late snapshots: {late:?}"
+    );
+}
+
+/// Independent per-request latency models per-connection throttling:
+/// more connections really do add aggregate throughput. The adaptive
+/// controller should keep the configured fan-out after the comparison
+/// window instead of throttling itself.
+#[tokio::test]
+async fn adaptive_concurrency_keeps_fan_out_when_each_connection_scales() {
+    use dm_engine::manager::DownloadEvent;
+    use std::sync::{Arc, Mutex};
+
+    const COUNT: usize = 40;
+    const SEG: usize = 4096;
+
+    let mut assets = HashMap::new();
+    let mut body = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+    let mut expected: Vec<u8> = Vec::new();
+    for i in 0..COUNT {
+        let bytes: Vec<u8> = (0..SEG).map(|n| ((n + i * 7) % 251) as u8).collect();
+        assets.insert(format!("/segment_{i:03}.ts"), segment(bytes.clone()));
+        expected.extend_from_slice(&bytes);
+        body.push_str(&format!("#EXTINF:2.0,\nsegment_{i:03}.ts\n"));
+    }
+    body.push_str("#EXT-X-ENDLIST\n");
+    assets.insert("/index.m3u8".to_string(), playlist(body));
+
+    let (port, _peak) = serve_with_delay(assets, Duration::from_millis(40));
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::new(Storage::open_memory().unwrap());
+    let snapshots: Arc<Mutex<Vec<(usize, usize)>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let snapshots = Arc::clone(&snapshots);
+        mgr.set_event_sink(Arc::new(move |event: DownloadEvent| {
+            if let DownloadEvent::Progress(d) = event {
+                if let Some(sp) = d.segment_progress {
+                    snapshots.lock().unwrap().push((sp.done, sp.active));
+                }
+            }
+        }));
+    }
+    let id = add(
+        &mgr,
+        dir.path(),
+        format!("http://127.0.0.1:{port}/index.m3u8"),
+        "scaling.m3u8",
+    );
+    let done = wait_done(&mgr, &id, Duration::from_secs(60)).await;
+    assert_eq!(done.status, DownloadStatus::Completed, "{:?}", done.error);
+    assert_eq!(std::fs::read(dir.path().join("scaling.ts")).unwrap(), expected);
+
+    let late: Vec<(usize, usize)> = snapshots
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|(done, _)| *done >= 22)
+        .collect();
+    let max_late = late.iter().map(|(_, active)| *active).max().unwrap_or(0);
+    assert!(
+        max_late >= 4,
+        "per-connection throttling should keep the fan-out; late snapshots: {late:?}"
+    );
+}

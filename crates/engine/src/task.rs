@@ -1243,7 +1243,7 @@ async fn hls_fetch_segment(
     limiter: &CombinedLimiter,
     control: &SharedControl,
     live: &AtomicU64,
-) -> Result<Vec<u8>, SegmentError> {
+) -> Result<(Vec<u8>, u32), SegmentError> {
     let mut attempt: usize = 0;
     loop {
         if control.is_canceled() {
@@ -1258,7 +1258,10 @@ async fn hls_fetch_segment(
                 if let Some((key, iv)) = crypto {
                     aes128_cbc_decrypt(&mut bytes, &key, &iv).map_err(SegmentError::Fatal)?;
                 }
-                return Ok(bytes);
+                // The retry count feeds the adaptive-concurrency
+                // controller: a rate-limited edge shows up as retries
+                // climbing under fan-out.
+                return Ok((bytes, attempt as u32));
             }
             Err(SegmentError::Retry(message)) => message,
             Err(other) => return Err(other),
@@ -1539,14 +1542,185 @@ struct ProgressBase {
     media_total: f64,
 }
 
+/// How many segments at N=1 form the baseline: ~20 % of the remaining
+/// playlist, capped so a long playlist does not spend forever at
+/// single-connection speed.
+const HLS_ADAPT_PROBE_DIVISOR: usize = 5;
+const HLS_ADAPT_PROBE_MAX: usize = 6;
+/// Smallest comparison window, even for a target concurrency of 2–3.
+const HLS_ADAPT_MIN_WINDOW: usize = 6;
+
+/// Runtime A/B controller for segment-fetch concurrency.
+///
+/// Some CDNs cap each TCP connection and let aggregate throughput grow
+/// with connections; others cap the account/edge, where extra sockets
+/// buy nothing. There is no reliable pre-download probe, so the
+/// controller measures it on the real transfer:
+///
+/// 1. Hold N=1 for a few segments (a fifth of the playlist, capped at
+///    six) and build an EWMA of single-connection throughput.
+/// 2. Fan out to the configured concurrency for one comparison window.
+///    The average per-segment rate times the concurrency estimates
+///    aggregate throughput; `scaling = aggregate / baseline` is the
+///    number of connections that actually paid off. The EWMA of
+///    `scaling` picks the new concurrency.
+/// 3. Step down further when retries climb, and never grow back — this
+///    is a one-shot A/B, not an oscillator.
+///
+/// Below one probe + one window the fixed concurrency is already fine,
+/// so adaptation is disabled and behaviour is unchanged.
+struct ConcurrencyController {
+    target: usize,
+    current: usize,
+    adaptive: bool,
+    probing: bool,
+    probe_left: usize,
+    baseline_ewma: f64,
+    baseline_samples: u32,
+    window_size: usize,
+    window_count: usize,
+    window_rate_sum: f64,
+    window_retries: u64,
+    scaling_ewma: Option<f64>,
+}
+
+impl ConcurrencyController {
+    fn new(target: usize, remaining: usize) -> Self {
+        let target = target.max(1);
+        let probe = (remaining / HLS_ADAPT_PROBE_DIVISOR).clamp(2, HLS_ADAPT_PROBE_MAX);
+        let window_size = (target * 2).max(HLS_ADAPT_MIN_WINDOW);
+        if target <= 1 || remaining < probe.saturating_add(window_size) {
+            return Self {
+                target,
+                current: target.min(remaining.max(1)),
+                adaptive: false,
+                probing: false,
+                probe_left: 0,
+                baseline_ewma: 0.0,
+                baseline_samples: 0,
+                window_size: remaining.max(1),
+                window_count: 0,
+                window_rate_sum: 0.0,
+                window_retries: 0,
+                scaling_ewma: None,
+            };
+        }
+        Self {
+            target,
+            current: 1,
+            adaptive: true,
+            probing: true,
+            probe_left: probe,
+            baseline_ewma: 0.0,
+            baseline_samples: 0,
+            window_size,
+            window_count: 0,
+            window_rate_sum: 0.0,
+            window_retries: 0,
+            scaling_ewma: None,
+        }
+    }
+
+    fn concurrency(&self) -> usize {
+        self.current
+    }
+
+    /// Segments to fetch before re-evaluating: one at a time while
+    /// measuring the baseline (so each sample is a single connection),
+    /// then a whole comparison window.
+    fn batch_size(&self) -> usize {
+        if !self.adaptive {
+            usize::MAX
+        } else if self.probing {
+            1
+        } else {
+            self.window_size
+        }
+    }
+
+    /// Feed one successful segment. Returns `true` when `current` changed.
+    fn record(&mut self, bytes: u64, elapsed: Duration, retries: u32) -> bool {
+        if !self.adaptive || bytes == 0 || elapsed.is_zero() {
+            return false;
+        }
+        let rate = bytes as f64 / elapsed.as_secs_f64();
+        if self.probing {
+            self.baseline_ewma = if self.baseline_samples == 0 {
+                rate
+            } else {
+                self.baseline_ewma * 0.5 + rate * 0.5
+            };
+            self.baseline_samples += 1;
+            self.probe_left = self.probe_left.saturating_sub(1);
+            if self.probe_left == 0 {
+                self.probing = false;
+                self.current = self.target;
+                log::info!(
+                    "hls adaptive concurrency: baseline {:.0} B/s after {} segment(s), fanning out to {}",
+                    self.baseline_ewma,
+                    self.baseline_samples,
+                    self.current
+                );
+                return true;
+            }
+            return false;
+        }
+
+        self.window_rate_sum += rate;
+        self.window_count += 1;
+        self.window_retries += retries as u64;
+        if self.window_count < self.window_size {
+            return false;
+        }
+        // Each segment's rate is its share of the aggregate. The average
+        // per-segment rate across the window, times the concurrency the
+        // window ran at, is the aggregate throughput estimate.
+        let average_rate = self.window_rate_sum / self.window_count as f64;
+        let aggregate = average_rate * self.current as f64;
+        let scaling = aggregate / self.baseline_ewma.max(1.0);
+        self.scaling_ewma = Some(match self.scaling_ewma {
+            Some(prev) => prev * 0.5 + scaling * 0.5,
+            None => scaling,
+        });
+        let mut desired = self
+            .scaling_ewma
+            .unwrap_or(scaling)
+            .round()
+            .clamp(1.0, self.target as f64) as usize;
+        // One-shot A/B: a later window may lower the concurrency but
+        // never raise it again.
+        desired = desired.min(self.current);
+        let retry_budget = (self.window_size / 8).max(1) as u64;
+        if self.window_retries >= retry_budget {
+            desired = desired.min((self.current / 2).max(1));
+        }
+        let changed = desired != self.current;
+        if changed {
+            log::info!(
+                "hls adaptive concurrency: {:.1}x scaling with {} retry(ies) in {} segment(s) -> {} connection(s) (target {})",
+                self.scaling_ewma.unwrap_or(scaling),
+                self.window_retries,
+                self.window_count,
+                desired,
+                self.target
+            );
+        }
+        self.current = desired;
+        self.window_count = 0;
+        self.window_rate_sum = 0.0;
+        self.window_retries = 0;
+        changed
+    }
+}
+
 /// Fetch the segments of one stream into its `.part` file, in order,
 /// resuming from the sidecar when it still describes the same playlist.
 ///
-/// Segments are fetched `concurrency` at a time and written in playlist
-/// order: `buffered` polls every in-flight fetch and yields their
-/// results *in order*, so the writer only ever appends and the file
-/// stays a valid prefix of the output — which is exactly what the
-/// resume sidecar claims it is.
+/// Segments are fetched concurrently (the concurrency may adapt, see
+/// [`ConcurrencyController`]) and written in playlist order: `buffered`
+/// polls every in-flight fetch and yields their results *in order*, so
+/// the writer only ever appends and the file stays a valid prefix of
+/// the output — which is exactly what the resume sidecar claims it is.
 #[allow(clippy::too_many_arguments)]
 async fn download_stream(
     ctx: &Arc<RunContext>,
@@ -1628,10 +1802,8 @@ async fn download_stream(
     }
 
     let remaining = job.segments.len().saturating_sub(start_index);
-    let concurrency = ctx
-        .max_connections
-        .clamp(1, HLS_MAX_PARALLEL)
-        .min(remaining.max(1));
+    let target = ctx.max_connections.clamp(1, HLS_MAX_PARALLEL);
+    let mut controller = ConcurrencyController::new(target, remaining);
 
     // The playlist is understood and the output file is open: from the
     // user's point of view the download is running now, not connecting.
@@ -1644,7 +1816,7 @@ async fn download_stream(
         d.segment_progress = Some(SegmentProgress {
             total,
             done: progress.done,
-            active: concurrency.min(remaining),
+            active: controller.concurrency().min(remaining),
         });
         ctx.emit(DownloadEvent::StatusChanged(d.clone()));
         let _ = ctx.storage.save_download(&d);
@@ -1663,7 +1835,7 @@ async fn download_stream(
             )
             .await
             {
-                Ok(bytes) => {
+                Ok((bytes, _retries)) => {
                     if let Err(e) = file.write_all(&bytes).await {
                         return Err(StreamError::Fatal(format!(
                             "could not write the file: {e}"
@@ -1683,44 +1855,12 @@ async fn download_stream(
         }
     }
 
-    // One future per pending segment. Built in a plain loop rather than
-    // with `Iterator::map`: a closure here has to be higher-ranked over
-    // the `&Segment` lifetime, which Rust infers as "not general
-    // enough" once the future also borrows the client.
-    let mut jobs = Vec::with_capacity(remaining);
-    for (index, segment) in job.segments.iter().enumerate().skip(start_index) {
-        // Bind the shared borrows *outside* the `async move` so each
-        // future holds references instead of trying to move the client
-        // out of the enclosing scope.
-        let crypto = job.cryptos[index];
-        let live = Arc::clone(live);
-        let client = client;
-        let headers = headers;
-        let auth = auth;
-        let limiter = limiter.as_ref();
-        let control = control;
-        jobs.push(async move {
-            let outcome = if control.wait_while_paused().await {
-                Err(SegmentError::Canceled)
-            } else {
-                hls_fetch_segment(
-                    client,
-                    &segment.uri,
-                    segment.range,
-                    crypto,
-                    headers,
-                    auth,
-                    limiter,
-                    control,
-                    &live,
-                )
-                .await
-            };
-            (index, outcome)
-        });
-    }
-    let mut results = futures_util::stream::iter(jobs).buffered(concurrency);
-
+    // Segments are processed in ordered batches. During the baseline
+    // probe each batch is one segment at N=1 so the per-connection rate
+    // is measured cleanly; after fan-out a batch is one comparison
+    // window, and the controller may shrink the concurrency for the next
+    // batch. Within a batch `buffered` yields results in playlist order,
+    // so the file stays a valid prefix.
     let mut media_done: f64 = job
         .segments
         .iter()
@@ -1733,91 +1873,145 @@ async fn download_stream(
     // below does not publish a progress event before any byte moves.
     ticker.tick().await;
 
-    loop {
-        tokio::select! {
-            biased;
-            next = results.next() => {
-                let Some((index, outcome)) = next else { break };
-                let bytes = match outcome {
-                    Ok(bytes) => bytes,
-                    Err(SegmentError::Canceled) => return Err(StreamError::Canceled),
-                    Err(SegmentError::Fatal(e)) => {
-                        return Err(StreamError::Fatal(format!(
-                            "{}: segment {} failed: {e}",
-                            job.label,
-                            index + 1
-                        )))
-                    }
-                    Err(SegmentError::Retry(e)) => {
-                        return Err(StreamError::Fatal(format!(
-                            "{}: segment {} of {} failed: {e}",
-                            job.label,
-                            index + 1,
-                            job.segments.len()
-                        )))
-                    }
-                };
-                if control.is_canceled() {
-                    return Err(StreamError::Canceled);
-                }
-                if let Err(e) = file.write_all(&bytes).await {
-                    return Err(StreamError::Fatal(format!(
-                        "could not write the file: {e}"
-                    )));
-                }
-                live.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
-                downloaded += bytes.len() as u64;
-                media_done += job.segments[index].duration;
-                progress.done = base_done + index + 1;
+    let mut next_index = start_index;
+    while next_index < job.segments.len() {
+        let concurrency = controller
+            .concurrency()
+            .min(job.segments.len().saturating_sub(next_index).max(1));
+        let batch_end = next_index
+            .saturating_add(controller.batch_size())
+            .min(job.segments.len());
 
-                let snapshot = {
-                    let mut d = state.download.lock().unwrap();
-                    let live_bytes = live.load(Ordering::Relaxed);
-                    d.downloaded = base_bytes + downloaded + live_bytes;
-                    let media_so_far = base_media + media_done;
-                    if progress.media_total > 0.0 && media_so_far > 0.0 {
-                        // Bytes-per-second of media so far × total
-                        // duration. The row shows a real percentage
-                        // instead of "unknown total"; it is corrected on
-                        // completion.
-                        let est = (d.downloaded as f64 / media_so_far) * progress.media_total;
-                        d.total_size = Some(est.max(d.downloaded as f64) as u64);
-                    }
-                    // `done` counts what is *in the file*; the fetches
-                    // still in flight are the next `active` ones, which
-                    // is what `buffered` guarantees once the queue is
-                    // saturated.
-                    d.segment_progress = Some(SegmentProgress {
-                        total,
-                        done: progress.done,
-                        active: concurrency
-                            .min(job.segments.len().saturating_sub(index + 1)),
-                    });
-                    d.clone()
-                };
-                ctx.emit(DownloadEvent::Progress(snapshot.clone()));
-                let _ = ctx.storage.save_download(&snapshot);
-
-                let sidecar = HlsProgress {
-                    url: job.fingerprint.clone(),
-                    first: job.segments[0].uri.clone(),
-                    count: job.segments.len(),
-                    next: index + 1,
-                    bytes: downloaded,
-                };
-                if let Ok(json) = serde_json::to_vec(&sidecar) {
-                    let _ = tokio::fs::write(&job.sidecar, json).await;
+        // One future per pending segment. Built in a plain loop rather than
+        // with `Iterator::map`: a closure here has to be higher-ranked over
+        // the `&Segment` lifetime, which Rust infers as "not general
+        // enough" once the future also borrows the client.
+        let mut jobs = Vec::with_capacity(batch_end - next_index);
+        for (index, segment) in job
+            .segments
+            .iter()
+            .enumerate()
+            .take(batch_end)
+            .skip(next_index)
+        {
+            // Bind the shared borrows *outside* the `async move` so each
+            // future holds references instead of trying to move the client
+            // out of the enclosing scope.
+            let crypto = job.cryptos[index];
+            let live = Arc::clone(live);
+            let client = client;
+            let headers = headers;
+            let auth = auth;
+            let limiter = limiter.as_ref();
+            let control = control;
+            jobs.push(async move {
+                if control.wait_while_paused().await {
+                    return (index, Err(SegmentError::Canceled), Duration::ZERO);
                 }
-            }
-            _ = ticker.tick() => {
-                let snapshot = {
-                    let mut d = state.download.lock().unwrap();
-                    d.downloaded = base_bytes + downloaded + live.load(Ordering::Relaxed);
-                    d.clone()
-                };
-                ctx.emit(DownloadEvent::Progress(snapshot));
+                let started = Instant::now();
+                let outcome = hls_fetch_segment(
+                    client,
+                    &segment.uri,
+                    segment.range,
+                    crypto,
+                    headers,
+                    auth,
+                    limiter,
+                    control,
+                    &live,
+                )
+                .await;
+                (index, outcome, started.elapsed())
+            });
+        }
+        let mut results = futures_util::stream::iter(jobs).buffered(concurrency);
+
+        loop {
+            tokio::select! {
+                biased;
+                next = results.next() => {
+                    let Some((index, outcome, elapsed)) = next else { break };
+                    let (bytes, retries) = match outcome {
+                        Ok((bytes, retries)) => (bytes, retries),
+                        Err(SegmentError::Canceled) => return Err(StreamError::Canceled),
+                        Err(SegmentError::Fatal(e)) => {
+                            return Err(StreamError::Fatal(format!(
+                                "{}: segment {} failed: {e}",
+                                job.label,
+                                index + 1
+                            )))
+                        }
+                        Err(SegmentError::Retry(e)) => {
+                            return Err(StreamError::Fatal(format!(
+                                "{}: segment {} of {} failed: {e}",
+                                job.label,
+                                index + 1,
+                                job.segments.len()
+                            )))
+                        }
+                    };
+                    if control.is_canceled() {
+                        return Err(StreamError::Canceled);
+                    }
+                    if let Err(e) = file.write_all(&bytes).await {
+                        return Err(StreamError::Fatal(format!(
+                            "could not write the file: {e}"
+                        )));
+                    }
+                    live.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
+                    downloaded += bytes.len() as u64;
+                    media_done += job.segments[index].duration;
+                    progress.done = base_done + index + 1;
+                    controller.record(bytes.len() as u64, elapsed, retries);
+
+                    let snapshot = {
+                        let mut d = state.download.lock().unwrap();
+                        let live_bytes = live.load(Ordering::Relaxed);
+                        d.downloaded = base_bytes + downloaded + live_bytes;
+                        let media_so_far = base_media + media_done;
+                        if progress.media_total > 0.0 && media_so_far > 0.0 {
+                            // Bytes-per-second of media so far × total
+                            // duration. The row shows a real percentage
+                            // instead of "unknown total"; it is corrected on
+                            // completion.
+                            let est = (d.downloaded as f64 / media_so_far) * progress.media_total;
+                            d.total_size = Some(est.max(d.downloaded as f64) as u64);
+                        }
+                        // `done` counts what is *in the file*; the fetches
+                        // still in flight are the next `active` ones, which
+                        // `buffered` keeps at the batch's concurrency.
+                        d.segment_progress = Some(SegmentProgress {
+                            total,
+                            done: progress.done,
+                            active: concurrency.min(batch_end.saturating_sub(index + 1)),
+                        });
+                        d.clone()
+                    };
+                    ctx.emit(DownloadEvent::Progress(snapshot.clone()));
+                    let _ = ctx.storage.save_download(&snapshot);
+
+                    let sidecar = HlsProgress {
+                        url: job.fingerprint.clone(),
+                        first: job.segments[0].uri.clone(),
+                        count: job.segments.len(),
+                        next: index + 1,
+                        bytes: downloaded,
+                    };
+                    if let Ok(json) = serde_json::to_vec(&sidecar) {
+                        let _ = tokio::fs::write(&job.sidecar, json).await;
+                    }
+                }
+                _ = ticker.tick() => {
+                    let snapshot = {
+                        let mut d = state.download.lock().unwrap();
+                        d.downloaded = base_bytes + downloaded + live.load(Ordering::Relaxed);
+                        d.clone()
+                    };
+                    ctx.emit(DownloadEvent::Progress(snapshot));
+                }
             }
         }
+        next_index = batch_end;
     }
 
     if let Err(e) = file.flush().await {
@@ -2896,6 +3090,89 @@ mod tests {
         );
         let mut empty: Vec<u8> = Vec::new();
         assert!(aes128_cbc_decrypt(&mut empty, &key, &iv).is_err());
+    }
+
+    #[test]
+    fn adaptive_concurrency_is_disabled_for_short_playlists_or_one_connection() {
+        let c = ConcurrencyController::new(1, 100);
+        assert!(!c.adaptive);
+        assert_eq!(c.concurrency(), 1);
+        assert_eq!(c.batch_size(), usize::MAX);
+
+        // 10 segments: probe(2) + window(16) does not fit.
+        let c = ConcurrencyController::new(8, 10);
+        assert!(!c.adaptive);
+        assert_eq!(c.concurrency(), 8, "short playlists keep the fixed fan-out");
+        assert_eq!(c.batch_size(), usize::MAX);
+
+        // 100 segments with 8 connections: 6 baseline segments + window 16.
+        let c = ConcurrencyController::new(8, 100);
+        assert!(c.adaptive);
+        assert_eq!(c.concurrency(), 1, "baseline runs one connection at a time");
+        assert_eq!(c.batch_size(), 1);
+    }
+
+    #[test]
+    fn adaptive_concurrency_fans_out_after_the_baseline_then_scales_to_the_useful_level() {
+        let mut c = ConcurrencyController::new(8, 100);
+        let seg = Duration::from_secs(1);
+        let baseline_bytes = 1_000_000;
+        for _ in 0..5 {
+            assert!(!c.record(baseline_bytes, seg, 0));
+            assert_eq!(c.concurrency(), 1);
+        }
+        assert!(c.record(baseline_bytes, seg, 0), "sixth sample ends the probe");
+        assert_eq!(c.concurrency(), 8);
+        assert_eq!(c.batch_size(), 16);
+
+        // Account/edge cap: 8 connections share the baseline aggregate.
+        // Each segment gets 1/8 of the rate, so the window estimates
+        // aggregate == baseline -> scaling ~1 -> step down to 1.
+        let capped_segment = baseline_bytes / 8;
+        let mut changed = false;
+        for _ in 0..16 {
+            changed |= c.record(capped_segment, seg, 0);
+        }
+        assert!(changed);
+        assert_eq!(c.concurrency(), 1, "a capped edge should not keep 8 sockets");
+    }
+
+    #[test]
+    fn adaptive_concurrency_keeps_the_fan_out_when_connections_scale_and_penalizes_retries() {
+        let mut c = ConcurrencyController::new(8, 100);
+        let seg = Duration::from_secs(1);
+        for _ in 0..6 {
+            c.record(1_000_000, seg, 0);
+        }
+        assert_eq!(c.concurrency(), 8);
+
+        // Per-connection throttling: each of the 8 connections still gets
+        // a baseline unit -> aggregate estimate = 8x baseline -> stays at 8.
+        for _ in 0..16 {
+            c.record(1_000_000, seg, 0);
+        }
+        assert_eq!(c.concurrency(), 8, "scaling keeps the configured fan-out");
+
+        // Retries climb: 2 in a 16-segment window (the budget) halves it.
+        for i in 0..16 {
+            c.record(1_000_000, seg, if i < 2 { 1 } else { 0 });
+        }
+        assert_eq!(c.concurrency(), 4, "retry pressure steps the concurrency down");
+
+        // It never grows back, even after a perfect window.
+        for _ in 0..16 {
+            c.record(1_000_000, seg, 0);
+        }
+        assert_eq!(c.concurrency(), 4);
+    }
+
+    #[test]
+    fn adaptive_concurrency_ignores_unmeasured_samples() {
+        let mut c = ConcurrencyController::new(4, 100);
+        assert!(!c.record(0, Duration::from_secs(1), 0));
+        assert!(!c.record(1_000, Duration::ZERO, 0));
+        assert_eq!(c.concurrency(), 1);
+        assert_eq!(c.baseline_samples, 0);
     }
 
 }
