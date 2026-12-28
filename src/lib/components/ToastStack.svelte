@@ -97,7 +97,7 @@
 
   .title {
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -105,7 +105,7 @@
   .message {
     margin-top: 2px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
@@ -119,7 +119,7 @@
     border-radius: 999px;
     background: var(--accent-soft);
     color: var(--accent);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 

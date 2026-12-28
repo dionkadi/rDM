@@ -572,14 +572,14 @@
   }
 
   .head-copy h2 {
-    font-size: 19px;
+    font-size: var(--text-xl);
   }
 
   .filename {
     display: block;
     margin-top: 2px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -605,7 +605,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -665,7 +665,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -689,7 +689,7 @@
     border-radius: 13px;
     background: var(--warning-soft);
     color: var(--warning);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 
@@ -717,8 +717,8 @@
   .info-card .label {
     display: block;
     color: var(--text-primary);
-    font-size: 12px;
-    font-weight: 650;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
 
   .info-card .hint {
@@ -735,8 +735,8 @@
   .section-head .label {
     display: block;
     color: var(--text-primary);
-    font-size: 13px;
-    font-weight: 650;
+    font-size: var(--text-md);
+    font-weight: 600;
   }
 
   .section-head .hint {
@@ -775,7 +775,7 @@
 
   .path-override {
     overflow-wrap: anywhere;
-    font-size: 10.5px;
+    font-size: var(--text-2xs);
   }
 
   .cookie-list {
@@ -797,7 +797,7 @@
     padding: 8px 10px;
     border-bottom: 1px solid var(--divider);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     cursor: pointer;
   }
 
@@ -832,7 +832,7 @@
 
   .cookie-host {
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   .secure {
@@ -857,7 +857,7 @@
     border-radius: 13px;
     background: var(--danger-soft);
     color: var(--danger);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 
@@ -880,7 +880,7 @@
     align-items: center;
     gap: 3px;
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   .foot-hint kbd {
@@ -888,14 +888,14 @@
     border: 1px solid var(--control-border);
     border-radius: 5px;
     background: var(--control-bg);
-    font-size: 9px;
+    font-size: var(--text-2xs);
   }
 
   code {
     padding: 1px 4px;
     border-radius: 4px;
     background: var(--control-bg);
-    font-size: 10.5px;
+    font-size: var(--text-2xs);
   }
 
   @media (max-width: 680px) {

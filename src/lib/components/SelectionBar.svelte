@@ -181,7 +181,7 @@
     flex: 1 1 auto;
     min-width: max-content;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     white-space: nowrap;
   }
 
@@ -266,8 +266,8 @@
     border-radius: 999px;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 550;
+    font-size: var(--text-sm);
+    font-weight: 500;
     white-space: nowrap;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -333,7 +333,7 @@
     border: 0;
     background: transparent;
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     outline: none;
   }
 

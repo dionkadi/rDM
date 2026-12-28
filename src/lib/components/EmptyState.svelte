@@ -103,14 +103,14 @@
   }
 
   h2 {
-    font-size: 20px;
+    font-size: var(--text-2xl);
   }
 
   .message {
     max-width: 420px;
     margin-top: 7px;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 1.55;
   }
 
@@ -131,7 +131,7 @@
     justify-content: center;
     margin-top: 24px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
 
   .hint-item {
@@ -152,7 +152,7 @@
     background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     font-weight: 600;
     box-shadow: inset 0 1px 0 var(--control-highlight);
   }

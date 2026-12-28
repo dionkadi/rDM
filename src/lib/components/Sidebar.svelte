@@ -207,15 +207,15 @@
 
   .brand-name {
     font-family: var(--font-display);
-    font-size: 20px;
-    font-weight: 750;
-    letter-spacing: -0.04em;
+    font-size: var(--text-xl);
+    font-weight: 600;
+    letter-spacing: -0.03em;
   }
 
   .brand-sub {
     margin-top: 3px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -237,9 +237,10 @@
   .group-label {
     padding: 0 12px 6px;
     color: var(--text-tertiary);
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.01em;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .nav-item {
@@ -255,8 +256,8 @@
     border-radius: 13px;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 550;
+    font-size: var(--text-md);
+    font-weight: 500;
     text-align: left;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -333,7 +334,7 @@
 
   .count {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -388,14 +389,14 @@
 
   .bridge-title {
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
   .bridge-state {
     margin-top: 2px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -403,7 +404,7 @@
 
   .bridge-port {
     color: var(--text-quiet);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     letter-spacing: 0.01em;
   }
 

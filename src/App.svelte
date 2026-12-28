@@ -1209,14 +1209,14 @@
   }
 
   .queue-title h2 {
-    font-size: 18px;
-    letter-spacing: -0.02em;
+    font-size: var(--text-2xl);
+    letter-spacing: -0.022em;
   }
 
   .queue-count {
     color: var(--text-tertiary);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
 
   .queue-hint {
@@ -1224,7 +1224,7 @@
     align-items: center;
     gap: 4px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .queue-hint kbd {
@@ -1239,7 +1239,7 @@
     background: var(--control-bg);
     color: var(--text-secondary);
     font-family: var(--font-ui);
-    font-size: 9px;
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
 
@@ -1291,15 +1291,15 @@
 
   .drop-title {
     font-family: var(--font-display);
-    font-size: 22px;
-    font-weight: 700;
+    font-size: var(--text-3xl);
+    font-weight: 600;
     letter-spacing: -0.025em;
   }
 
   .drop-sub {
     margin-top: 6px;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 1.5;
   }
 

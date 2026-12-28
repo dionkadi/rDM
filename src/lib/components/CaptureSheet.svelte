@@ -464,7 +464,7 @@
   }
 
   .title-row h2 {
-    font-size: 19px;
+    font-size: var(--text-xl);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -472,7 +472,7 @@
 
   .source-url {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -487,7 +487,7 @@
     border-radius: 10px;
     background: var(--accent-soft);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.4;
   }
 
@@ -515,7 +515,7 @@
 
   .filename-input {
     height: 48px;
-    font-size: 15px;
+    font-size: var(--text-lg);
     font-weight: 600;
   }
 
@@ -547,7 +547,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .advanced-toggle {
@@ -562,7 +562,7 @@
     border-radius: 13px;
     background: var(--control-bg);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -629,7 +629,7 @@
   .unit-input span {
     flex: none;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .checksum-row {
@@ -649,8 +649,8 @@
     align-items: center;
     gap: 7px;
     color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 550;
+    font-size: var(--text-sm);
+    font-weight: 500;
     cursor: pointer;
   }
 
@@ -667,7 +667,7 @@
     border-radius: 13px;
     background: var(--danger-soft);
     color: var(--danger);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 
@@ -691,7 +691,7 @@
     align-items: center;
     gap: 3px;
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   .foot-hint kbd {
@@ -699,7 +699,7 @@
     border: 1px solid var(--control-border);
     border-radius: 5px;
     background: var(--control-bg);
-    font-size: 9px;
+    font-size: var(--text-2xs);
   }
 
   .spacer {

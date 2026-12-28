@@ -325,7 +325,7 @@
     background: transparent;
     color: var(--text-primary);
     font-family: var(--font-display);
-    font-size: 19px;
+    font-size: var(--text-xl);
     font-weight: 500;
     letter-spacing: -0.015em;
     outline: none;
@@ -343,7 +343,7 @@
     border-radius: 8px;
     background: var(--control-bg);
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   .mode-row {
@@ -371,7 +371,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -392,7 +392,7 @@
 
   .mode-hint {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -463,8 +463,8 @@
 
   .result-title {
     color: var(--text-primary);
-    font-size: 13px;
-    font-weight: 550;
+    font-size: var(--text-md);
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -472,7 +472,7 @@
 
   .result-meta {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.35;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -495,8 +495,8 @@
     border-radius: var(--radius-pill);
     background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
-    font-size: 10px;
-    font-weight: 650;
+    font-size: var(--text-2xs);
+    font-weight: 600;
     white-space: nowrap;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
@@ -535,14 +535,14 @@
 
   .size {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
   .empty {
     padding: 34px 16px;
     color: var(--text-tertiary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     text-align: center;
   }
 
@@ -554,7 +554,7 @@
     padding: 10px 18px;
     border-top: 1px solid var(--divider);
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .footer kbd {
@@ -570,7 +570,7 @@
     background: var(--control-bg);
     color: var(--text-secondary);
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   @media (max-width: 620px) {

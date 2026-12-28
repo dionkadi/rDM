@@ -401,7 +401,7 @@
   }
 
   .intro h2 {
-    font-size: 20px;
+    font-size: var(--text-2xl);
   }
 
   .intro .hint {
@@ -464,7 +464,7 @@
     border: 0;
     background: transparent;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-md);
     outline: none;
   }
 
@@ -481,7 +481,7 @@
     height: 36px;
     min-height: 36px;
     padding: 0 10px;
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .chevron {
@@ -545,7 +545,7 @@
   .limit-unit {
     flex: none;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .path-chip {
@@ -570,7 +570,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .clipboard-row {
@@ -592,7 +592,7 @@
     flex: 1;
     min-width: 0;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .clipboard-url :global(.icon) {
@@ -611,7 +611,7 @@
     border-radius: 13px;
     background: var(--danger-soft);
     color: var(--danger);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 
@@ -628,7 +628,7 @@
     padding-top: 12px;
     border-top: 1px solid var(--divider);
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .save-to {

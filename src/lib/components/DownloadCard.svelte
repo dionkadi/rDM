@@ -710,9 +710,9 @@
 
   .name {
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: var(--text-md);
     font-weight: 600;
-    line-height: 1.3;
+    line-height: 1.35;
     letter-spacing: -0.008em;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -725,7 +725,7 @@
     gap: 8px;
     min-width: 0;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.25;
   }
 
@@ -746,8 +746,8 @@
     border-radius: var(--radius-pill);
     background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
-    font-size: 10px;
-    font-weight: 650;
+    font-size: var(--text-2xs);
+    font-weight: 600;
     white-space: nowrap;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
@@ -848,7 +848,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -868,7 +868,7 @@
     gap: 7px;
     margin: 9px 0 0 32px;
     color: var(--danger);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.4;
   }
 
@@ -917,7 +917,7 @@
 
   .control-label {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -938,7 +938,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -964,7 +964,7 @@
     border-radius: var(--radius-pill);
     background: var(--control-bg);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -1002,7 +1002,7 @@
     border: 0;
     background: transparent;
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     outline: none;
   }
 
@@ -1012,7 +1012,7 @@
 
   .unit {
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 
   .mini-icon {
@@ -1041,19 +1041,19 @@
     align-items: center;
     gap: 8px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
   .section-head .count {
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 500;
   }
 
   .section-head .note {
     color: var(--accent);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 500;
   }
 
@@ -1104,7 +1104,7 @@
     justify-content: space-between;
     gap: 8px;
     color: var(--text-tertiary);
-    font-size: 10.5px;
+    font-size: var(--text-2xs);
     margin-bottom: 6px;
     white-space: nowrap;
   }
@@ -1148,18 +1148,18 @@
 
   .info .k {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
 
   .info .v {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
 
   .info .v.mono {
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.45;
   }
 
@@ -1172,7 +1172,7 @@
     border-radius: 14px;
     background: var(--danger-soft);
     color: var(--danger);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 

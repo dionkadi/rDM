@@ -147,13 +147,13 @@
   }
 
   .history-title h2 {
-    font-size: 18px;
+    font-size: var(--text-xl);
     letter-spacing: -0.02em;
   }
 
   .history-count {
     color: var(--text-tertiary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -196,7 +196,7 @@
   .history-name {
     overflow: hidden;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-md);
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -208,7 +208,7 @@
     flex-wrap: wrap;
     gap: 5px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .history-host {
@@ -227,7 +227,7 @@
     padding: 14px 16px;
     border-radius: var(--radius-card);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .history-error-copy {

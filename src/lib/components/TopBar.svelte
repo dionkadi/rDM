@@ -141,7 +141,7 @@
   .subtitle {
     margin-top: 4px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -204,7 +204,7 @@
     border: 0;
     background: transparent;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-md);
     outline: none;
   }
 
@@ -221,7 +221,7 @@
     background: var(--control-sheen), var(--control-bg);
     color: var(--text-tertiary);
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     line-height: 1.35;
     text-align: center;
     box-shadow: inset 0 1px 0 var(--control-highlight);

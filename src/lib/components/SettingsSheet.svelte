@@ -1053,8 +1053,8 @@
     padding: 2px 10px 16px;
     color: var(--text-primary);
     font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: 650;
+    font-size: var(--text-lg);
+    font-weight: 600;
     letter-spacing: -0.015em;
   }
 
@@ -1081,8 +1081,8 @@
     border-radius: 12px;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 550;
+    font-size: var(--text-md);
+    font-weight: 500;
     text-align: left;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -1138,13 +1138,13 @@
   }
 
   .head h2 {
-    font-size: 22px;
+    font-size: var(--text-3xl);
   }
 
   .head-sub {
     margin-top: 5px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
 
@@ -1162,7 +1162,7 @@
 
   .group h3 {
     margin-bottom: 4px;
-    font-size: 14px;
+    font-size: var(--text-lg);
   }
 
   .group > .hint {
@@ -1210,7 +1210,7 @@
 
   .label {
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-md);
     font-weight: 600;
   }
 
@@ -1341,7 +1341,7 @@
     align-items: center;
     gap: 6px;
     padding: 0 2px 1px;
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -1455,13 +1455,13 @@
   }
 
   .proxy-name {
-    font-size: 12px;
-    font-weight: 650;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
 
   .proxy-desc {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.35;
   }
 
@@ -1493,7 +1493,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
     transition:
       background var(--duration-fast) var(--ease-out),
@@ -1526,7 +1526,7 @@
 
   .unit {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .schedule-card {
@@ -1550,7 +1550,7 @@
 
   .time-label {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -1565,14 +1565,14 @@
     height: 42px;
     padding: 0;
     text-align: center;
-    font-size: 16px;
+    font-size: var(--text-xl);
     font-weight: 600;
     border-radius: 13px;
   }
 
   .colon {
     color: var(--text-tertiary);
-    font-size: 18px;
+    font-size: var(--text-xl);
     font-weight: 600;
   }
 
@@ -1592,7 +1592,7 @@
     border-radius: 14px;
     background: var(--accent-soft);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .summary-icon {
@@ -1618,7 +1618,7 @@
 
   .bw-row .time-inputs .input {
     height: 36px;
-    font-size: 13px;
+    font-size: var(--text-sm);
     border-radius: 10px;
   }
 
@@ -1641,7 +1641,7 @@
 
   .limit-unit {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 
   .empty-note {
@@ -1651,7 +1651,7 @@
     padding: 18px;
     border-radius: 18px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .category-list {
@@ -1730,13 +1730,13 @@
 
   .status-k {
     color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 550;
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
 
   .status-v {
     color: var(--text-primary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     max-width: 65%;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1757,7 +1757,7 @@
     border-radius: var(--radius-pill);
     background: var(--control-bg);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
 
@@ -1811,13 +1811,13 @@
     align-items: center;
     gap: 8px;
     color: var(--text-primary);
-    font-size: 12px;
-    font-weight: 650;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
 
   .summary-hint {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     text-align: right;
   }
 
@@ -1829,7 +1829,7 @@
     margin: 0;
     padding: 13px 14px 14px 32px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     line-height: 1.7;
   }
 
@@ -1842,7 +1842,7 @@
     border-radius: 5px;
     background: var(--control-bg);
     color: var(--text-primary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
 
   .about-hero {
@@ -1857,7 +1857,7 @@
 
   .about-hero h3 {
     margin-bottom: 4px;
-    font-size: 16px;
+    font-size: var(--text-xl);
   }
 
   .about-grid {
@@ -1875,13 +1875,13 @@
 
   .about-item .k {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
 
   .about-item .v {
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
 
   .health-row {

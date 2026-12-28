@@ -192,7 +192,7 @@
     border-radius: var(--radius-control);
     background: var(--field-bg);
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 500;
     text-align: left;
     outline: none;
@@ -207,7 +207,7 @@
     height: 36px;
     padding: 0 10px 0 12px;
     border-radius: 12px;
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
 
   .select-trigger:hover:not(:disabled) {
@@ -303,7 +303,7 @@
   }
 
   .option-label {
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -312,7 +312,7 @@
 
   .option-hint {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.3;
     overflow: hidden;
     text-overflow: ellipsis;

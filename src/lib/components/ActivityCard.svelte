@@ -130,7 +130,7 @@
 
   .label {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 600;
   }
 
@@ -149,17 +149,17 @@
 
   .speed {
     font-family: var(--font-display);
-    font-size: clamp(25px, 2.6vw, 32px);
-    font-weight: 700;
+    font-size: var(--text-display);
+    font-weight: 600;
     line-height: 1;
-    letter-spacing: -0.045em;
+    letter-spacing: -0.035em;
     color: var(--text-primary);
   }
 
   .summary {
     margin-top: 5px;
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1.4;
     white-space: nowrap;
     overflow: hidden;
@@ -240,13 +240,13 @@
 
   .metric .k {
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     white-space: nowrap;
   }
 
   .metric .v {
     color: var(--text-primary);
-    font-size: 12px;
+    font-size: var(--text-sm);
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -255,7 +255,7 @@
 
   .scheduled-tag {
     color: var(--accent);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
 

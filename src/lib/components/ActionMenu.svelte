@@ -166,7 +166,7 @@
     border-radius: 11px;
     background: transparent;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-md);
     font-weight: 500;
     text-align: left;
     transition:
@@ -215,7 +215,7 @@
 
   .shortcut {
     color: var(--text-tertiary);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
   }
 
