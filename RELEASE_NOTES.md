@@ -51,6 +51,10 @@ complete when they don't.
   focus, the command palette has `aria-activedescendant`, and Alt+↑/↓ reorders
   the focused row with an announcement. Timed downloads now use local time
   (previously UTC).
+- **Typography now follows one type scale.** A single `--text-*` ladder in
+  `src/app.css` (11–32 px) replaces ad-hoc sizes, so headings, labels and
+  metadata read consistently across the shell, settings sheet and command
+  palette.
 
 ## [0.8.0] - 2026-11-16
 

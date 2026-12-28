@@ -31,6 +31,12 @@ remains the detailed source of truth.
   command palette all get the same glass depth and pointer highlight. The
   light-theme primary action is darker for better text contrast, and the
   composer stays on one row when the sidebar collapses.
+- **Typography follows one type scale.** `src/app.css` defines a single
+  ladder of `--text-*` tokens (11px–32px) and every component uses it
+  instead of ad-hoc pixel sizes; text never drops below 11px. Heading and
+  weight steps are tightened (h1 24px, h2 20px, h3 15px; weights 500/600)
+  so hierarchy reads consistently across the shell, settings sheet and
+  command palette.
 
 ## [1.0.0] - 2026-12-27
 
