@@ -72,12 +72,12 @@
     height: var(--size);
     border-radius: calc(var(--size) * 0.31);
     border: 1px solid var(--glass-border);
-    background: var(--control-bg);
+    background: var(--glass-sheen), var(--control-bg);
     color: var(--hue);
     overflow: hidden;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.32),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.16),
       0 8px 20px -14px rgba(0, 0, 0, 0.5);
   }
 
@@ -85,7 +85,22 @@
     position: absolute;
     inset: -35%;
     background: radial-gradient(circle at 34% 24%, var(--hue), transparent 64%);
-    opacity: 0.3;
+    opacity: 0.36;
+    pointer-events: none;
+  }
+
+  .badge::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.34) 0%,
+      transparent 36%,
+      transparent 68%,
+      rgba(255, 255, 255, 0.08) 100%
+    );
     pointer-events: none;
   }
 

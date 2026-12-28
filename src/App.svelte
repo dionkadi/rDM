@@ -84,6 +84,7 @@
     truncate,
   } from "./lib/utils/formatters";
   import { inert } from "./lib/utils/inert";
+  import { startGlassLight } from "./lib/utils/glassLight";
   import type { Download, HistoryEntry, ToolInfo } from "./lib/types";
 
   let isMac = false;
@@ -94,6 +95,7 @@
   let stopDemoSim: (() => void) | null = null;
   let dragDepth = 0;
   let unlistenDragDrop: (() => void) | null = null;
+  let stopGlassLight: (() => void) | null = null;
   let rowAnnouncement = "";
   // The same drop can arrive twice (Tauri's native file-drop event and
   // the webview's HTML5 drop). The first one imports; the second is
@@ -825,6 +827,7 @@
 
   onMount(() => {
     isMac = /Mac|iPhone|iPad/i.test(navigator.platform);
+    stopGlassLight = startGlassLight();
 
     (async () => {
       try {
@@ -869,6 +872,8 @@
   });
 
   onDestroy(() => {
+    stopGlassLight?.();
+    stopGlassLight = null;
     stopClipboardMonitor();
     stopSpeedMonitor();
     stopEventListener();
@@ -1014,15 +1019,47 @@
     inset: 0;
     z-index: 0;
     overflow: hidden;
-    background: var(--bg-base);
+    background:
+      radial-gradient(120% 90% at 50% -12%, rgba(255, 255, 255, 0.06), transparent 58%),
+      var(--bg-base);
+  }
+
+  /* A fine film grain makes the lens read as a physical material. */
+  .ambient::after {
+    content: "";
+    position: absolute;
+    inset: -40%;
+    z-index: 2;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
+    opacity: var(--noise-opacity);
+    filter: var(--noise-filter);
+    mix-blend-mode: soft-light;
+    pointer-events: none;
   }
 
   .orb {
     position: absolute;
     border-radius: 50%;
     pointer-events: none;
-    filter: blur(18px);
     transform: translateZ(0);
+    will-change: transform;
+    animation: orb-drift 44s var(--ease-liquid) infinite;
+  }
+
+  @keyframes orb-drift {
+    0% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    33% {
+      transform: translate3d(2.4vw, 1.8vh, 0) scale(1.06);
+    }
+    66% {
+      transform: translate3d(-1.6vw, 2.6vh, 0) scale(0.96);
+    }
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
   }
 
   .orb-one {
@@ -1063,6 +1100,38 @@
     left: 44vw;
     top: 18vh;
     background: radial-gradient(circle at 50% 50%, var(--ambient-5) 0%, transparent 64%);
+  }
+
+  .orb-one {
+    animation-duration: 52s;
+    animation-delay: -6s;
+  }
+
+  .orb-two {
+    animation-duration: 46s;
+    animation-delay: -18s;
+    animation-direction: reverse;
+  }
+
+  .orb-three {
+    animation-duration: 58s;
+    animation-delay: -28s;
+  }
+
+  .orb-four {
+    animation-duration: 48s;
+    animation-delay: -12s;
+    animation-direction: reverse;
+  }
+
+  .orb-five {
+    animation-duration: 42s;
+    animation-delay: -22s;
+  }
+
+  :global([data-theme="light"]) .orb {
+    mix-blend-mode: multiply;
+    opacity: 0.72;
   }
 
   .vignette {

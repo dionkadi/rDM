@@ -243,6 +243,8 @@
   }
 
   .nav-item {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -260,12 +262,34 @@
       background var(--duration-fast) var(--ease-out),
       border-color var(--duration-fast) var(--ease-out),
       color var(--duration-fast) var(--ease-out),
-      transform var(--duration-fast) var(--ease-out);
+      box-shadow var(--duration-fast) var(--ease-out),
+      transform var(--duration-base) var(--ease-liquid);
+  }
+
+  .nav-item::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: radial-gradient(
+      120px circle at var(--glass-x, 50%) var(--glass-y, 50%),
+      rgba(255, 255, 255, 0.22),
+      transparent 70%
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+
+  .nav-item:hover::after {
+    opacity: 1;
   }
 
   .nav-item:hover {
     background: var(--control-bg);
     color: var(--text-primary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .nav-item:active {
@@ -274,9 +298,13 @@
 
   .nav-item.active {
     border-color: var(--glass-border);
-    background: var(--control-bg-hover);
+    background:
+      radial-gradient(130% 170% at 8% 0%, var(--accent-soft-strong), transparent 58%),
+      var(--glass-sheen), var(--control-bg-hover);
     color: var(--text-primary);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 10px 24px -16px var(--accent-glow),
+      0 0 0 0.5px rgba(255, 255, 255, 0.08);
   }
 
   .nav-icon {
@@ -321,8 +349,9 @@
     padding: 11px 10px;
     border: 1px solid var(--glass-border);
     border-radius: 16px;
-    background: var(--control-bg);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    background: var(--glass-sheen), var(--control-bg);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 14px 30px -22px rgba(0, 0, 0, 0.5);
   }
 
   .bridge-dot {

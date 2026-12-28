@@ -63,7 +63,12 @@
     position: absolute;
     border-radius: 50%;
     border: 1px solid var(--glass-border);
-    background: var(--control-bg);
+    background: radial-gradient(
+      120% 120% at 30% 0%,
+      var(--control-highlight),
+      transparent 55%
+    );
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .halo-one {
@@ -88,10 +93,12 @@
     color: var(--accent);
     background:
       radial-gradient(120% 120% at 20% 0%, rgba(255, 255, 255, 0.5), transparent 45%),
+      var(--glass-sheen),
       var(--accent-soft);
     border: 1px solid var(--glass-border);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.35),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.16),
       0 18px 36px -22px var(--accent-glow);
   }
 
@@ -142,11 +149,11 @@
     padding: 0 7px;
     border: 1px solid var(--control-border);
     border-radius: 7px;
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
     font-family: var(--font-ui);
     font-size: 10px;
     font-weight: 600;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 </style>

@@ -154,6 +154,8 @@
   }
 
   .item {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -169,7 +171,8 @@
     text-align: left;
     transition:
       background var(--duration-fast) var(--ease-out),
-      color var(--duration-fast) var(--ease-out);
+      color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .item :global(.icon) {
@@ -178,12 +181,14 @@
 
   .item:hover,
   .item:focus-visible {
-    background: var(--control-bg-hover);
+    background: var(--control-sheen), var(--control-bg-hover);
     outline: none;
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .item:focus-visible {
-    box-shadow: inset 0 0 0 1px var(--glass-border-strong);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      inset 0 0 0 1px var(--glass-border-strong);
   }
 
   .item.danger {

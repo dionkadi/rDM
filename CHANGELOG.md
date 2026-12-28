@@ -14,6 +14,24 @@ remains the detailed source of truth.
 > ship breaking changes between minor versions. Once we hit 1.0.0 we
 > commit to the SemVer stability guarantees.
 
+## [Unreleased]
+
+### Changed — Liquid Glass material system
+
+- **The whole UI is now layered Liquid Glass.** Every glass surface combines
+  a tinted backdrop lens, a directional sheen, a masked specular rim and a
+  pointer-following caustic/refraction layer (`src/lib/utils/glassLight.ts`).
+  Both themes use a lower tint with higher saturation, so ambient colour
+  passes through the panels instead of sitting behind flat white cards.
+- **Ambient light is part of the material.** The background blobs drift
+  slowly and a fine film grain gives the glass a physical texture; both are
+  disabled by the reduced-motion and reduced-transparency preferences.
+- **Controls and overlays were rebuilt on the shared tokens.** Buttons,
+  inputs, switches, pills, queue cards, history rows, menus, sheets and the
+  command palette all get the same glass depth and pointer highlight. The
+  light-theme primary action is darker for better text contrast, and the
+  composer stays on one row when the sidebar collapses.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added — DASH manifests, HLS audio renditions, adaptive HLS concurrency

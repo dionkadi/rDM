@@ -68,8 +68,10 @@
     width: 28px;
     height: 28px;
     border-radius: 10px;
+    border: 1px solid var(--control-border);
     background: var(--info-soft);
     color: var(--info);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
   }
 
   .toast.success .icon-wrap {

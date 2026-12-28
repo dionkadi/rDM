@@ -62,6 +62,7 @@
   {#if areaPath}
     <path d={areaPath} fill="url(#spark-area)" />
     <path
+      class="spark-line"
       d={linePath}
       fill="none"
       style="stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round"
@@ -75,5 +76,9 @@
     display: block;
     width: 100%;
     overflow: visible;
+  }
+
+  .spark-line {
+    filter: drop-shadow(0 0 5px var(--accent-glow));
   }
 </style>

@@ -61,10 +61,13 @@
     position: relative;
     width: 100%;
     border-radius: var(--radius-pill);
-    background: var(--track);
+    background:
+      linear-gradient(180deg, rgba(0, 0, 0, 0.14), transparent 55%),
+      var(--track);
     box-shadow:
-      inset 0 1px 2px rgba(0, 0, 0, 0.22),
-      0 0 0 1px rgba(255, 255, 255, 0.04);
+      inset 0 1px 2px rgba(0, 0, 0, 0.26),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+      0 0 0 1px rgba(255, 255, 255, 0.035);
     overflow: hidden;
   }
 
@@ -74,8 +77,15 @@
     min-width: 0;
     border-radius: inherit;
     background: linear-gradient(90deg, var(--accent-strong), var(--accent));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.16);
     transition: width 320ms var(--ease-spring);
+  }
+
+  .meter.live .fill {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+      0 0 16px -4px var(--accent-glow);
   }
 
   .fill.status-completed {
@@ -111,6 +121,32 @@
     pointer-events: none;
   }
 
+  .meter.live .sheen {
+    background:
+      linear-gradient(
+        110deg,
+        transparent 34%,
+        rgba(255, 255, 255, 0.55) 50%,
+        transparent 66%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.42) 0%,
+        rgba(255, 255, 255, 0) 48%
+      );
+    background-size: 220% 100%, 100% 100%;
+    animation: meter-glint 2.8s linear infinite;
+  }
+
+  @keyframes meter-glint {
+    from {
+      background-position: 180% 0, 0 0;
+    }
+    to {
+      background-position: -80% 0, 0 0;
+    }
+  }
+
   .tick {
     position: absolute;
     top: 0;
@@ -126,8 +162,9 @@
     top: 0;
     bottom: 0;
     border-radius: var(--radius-pill);
-    background: var(--accent);
+    background: linear-gradient(180deg, var(--accent), var(--accent-strong));
     opacity: 0.38;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
     transition:
       left 320ms var(--ease-spring),
       width 320ms var(--ease-spring);

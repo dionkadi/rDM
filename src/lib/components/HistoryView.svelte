@@ -172,6 +172,17 @@
     gap: 12px;
     padding: 12px 14px;
     border-radius: var(--radius-card);
+    transition:
+      background var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      box-shadow var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-liquid);
+  }
+
+  .history-row:hover {
+    border-color: var(--glass-border-strong);
+    background: var(--glass-sheen), var(--glass-2);
+    transform: translateY(-1px);
   }
 
   .history-copy {

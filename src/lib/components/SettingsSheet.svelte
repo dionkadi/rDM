@@ -1043,7 +1043,7 @@
     min-height: 0;
     padding: 18px 10px 14px;
     border-right: 1px solid var(--divider);
-    background: var(--control-bg);
+    background: linear-gradient(180deg, var(--control-bg), transparent 78%);
   }
 
   .nav-brand {
@@ -1069,6 +1069,8 @@
   }
 
   .tab {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -1085,18 +1087,24 @@
     transition:
       background var(--duration-fast) var(--ease-out),
       color var(--duration-fast) var(--ease-out),
-      border-color var(--duration-fast) var(--ease-out);
+      border-color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .tab:hover {
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-primary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .tab.active {
     border-color: var(--glass-border);
-    background: var(--control-bg-hover);
+    background:
+      radial-gradient(130% 160% at 8% 0%, var(--accent-soft-strong), transparent 60%),
+      var(--glass-sheen), var(--control-bg-hover);
     color: var(--text-primary);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 8px 20px -16px var(--accent-glow);
   }
 
   .tab-icon {

@@ -165,6 +165,7 @@
     border-radius: var(--radius-pill);
     background: var(--field-bg);
     color: var(--text-tertiary);
+    box-shadow: var(--field-inset);
     transition:
       background var(--duration-fast) var(--ease-out),
       border-color var(--duration-fast) var(--ease-out),
@@ -174,18 +175,25 @@
   .search:hover {
     border-color: var(--control-border-hover);
     background: var(--field-bg-focus);
+    box-shadow: var(--field-inset);
   }
 
   .search:focus-within {
     border-color: var(--focus-ring);
     background: var(--field-bg-focus);
-    box-shadow: 0 0 0 4px var(--focus-soft);
+    box-shadow: var(--field-inset), 0 0 0 4px var(--focus-soft),
+      0 0 24px -10px var(--accent-glow);
+  }
+
+  .search:focus-within .search-icon {
+    color: var(--accent);
   }
 
   .search-icon {
     display: grid;
     place-items: center;
     color: var(--text-tertiary);
+    transition: color var(--duration-fast) var(--ease-out);
   }
 
   .search input {
@@ -210,12 +218,13 @@
     padding: 2px 6px;
     border: 1px solid var(--control-border);
     border-radius: 7px;
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-tertiary);
     font-family: var(--font-mono);
     font-size: 10px;
     line-height: 1.35;
     text-align: center;
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .search-clear {

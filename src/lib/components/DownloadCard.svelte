@@ -595,15 +595,18 @@
   .card {
     padding: 14px 16px 13px;
     border-radius: var(--radius-card);
+    transform: translateY(0);
     transition:
       background var(--duration-base) var(--ease-out),
       border-color var(--duration-base) var(--ease-out),
-      box-shadow var(--duration-base) var(--ease-out);
+      box-shadow var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-liquid);
   }
 
   .card:hover {
     border-color: var(--glass-border-strong);
     background: var(--glass-sheen), var(--glass-2);
+    transform: translateY(-1px);
   }
 
   .card.selected {
@@ -612,6 +615,7 @@
     box-shadow:
       var(--glass-inset),
       0 0 0 1px var(--selection-border),
+      0 18px 44px -28px var(--accent-glow),
       var(--glass-shadow);
   }
 
@@ -636,12 +640,14 @@
     padding: 0;
     border: 1px solid var(--control-border);
     border-radius: 7px;
-    background: transparent;
+    background: var(--control-sheen), transparent;
     color: transparent;
+    box-shadow: inset 0 1px 0 var(--control-highlight);
     transition:
       background var(--duration-fast) var(--ease-out),
       border-color var(--duration-fast) var(--ease-out),
       color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out),
       transform var(--duration-fast) var(--ease-out);
   }
 
@@ -656,9 +662,16 @@
 
   .check[aria-checked="true"] {
     border-color: transparent;
-    background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom));
+    background:
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.34) 0%,
+        rgba(255, 255, 255, 0) 60%
+      ),
+      linear-gradient(180deg, var(--accent-top), var(--accent-bottom));
     color: var(--accent-contrast);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5),
+      0 4px 12px -4px var(--accent-glow);
   }
 
   .summary {
@@ -673,11 +686,14 @@
     border-radius: 16px;
     background: transparent;
     text-align: left;
-    transition: background var(--duration-fast) var(--ease-out);
+    transition:
+      background var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .summary:hover {
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .summary:active {
@@ -726,12 +742,14 @@
     gap: 5px;
     flex: none;
     padding: 2px 8px;
+    border: 1px solid transparent;
     border-radius: var(--radius-pill);
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
     font-size: 10px;
     font-weight: 650;
     white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
   .status-pill .dot {
@@ -782,15 +800,20 @@
   }
 
   .primary-action {
-    border-color: transparent;
-    background: var(--accent-soft);
+    border-color: var(--glass-border);
+    background:
+      radial-gradient(120% 130% at 30% 0%, var(--accent-soft-strong), transparent 62%),
+      var(--glass-sheen), var(--control-bg);
     color: var(--accent);
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 8px 18px -12px var(--accent-glow);
   }
 
   .primary-action:hover:not(:disabled) {
-    border-color: transparent;
-    background: var(--accent-soft-strong);
+    border-color: var(--glass-border-strong);
+    background:
+      radial-gradient(120% 130% at 30% 0%, var(--accent-soft-strong), transparent 62%),
+      var(--glass-sheen), var(--control-bg-hover);
     color: var(--accent);
   }
 

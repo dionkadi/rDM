@@ -196,6 +196,7 @@
     font-weight: 500;
     text-align: left;
     outline: none;
+    box-shadow: var(--field-inset);
     transition:
       background var(--duration-fast) var(--ease-out),
       border-color var(--duration-fast) var(--ease-out),
@@ -212,13 +213,15 @@
   .select-trigger:hover:not(:disabled) {
     border-color: var(--control-border-hover);
     background: var(--field-bg-focus);
+    box-shadow: var(--field-inset);
   }
 
   .select-trigger:focus-visible,
   .select-trigger[aria-expanded="true"] {
     border-color: var(--focus-ring);
     background: var(--field-bg-focus);
-    box-shadow: 0 0 0 4px var(--focus-soft);
+    box-shadow: var(--field-inset), 0 0 0 4px var(--focus-soft),
+      0 0 24px -10px var(--accent-glow);
   }
 
   .select-trigger:disabled {
@@ -273,11 +276,15 @@
 
   .option:hover,
   .option.active {
-    background: var(--control-bg-hover);
+    background: var(--control-sheen), var(--control-bg-hover);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .option.selected {
     color: var(--accent);
+    background:
+      radial-gradient(130% 160% at 12% 0%, var(--accent-soft-strong), transparent 62%),
+      var(--control-sheen), var(--control-bg-hover);
   }
 
   .option:disabled {

@@ -170,7 +170,7 @@
     flex-wrap: wrap;
     max-width: calc(100vw - 24px);
     padding: 7px 9px 7px 11px;
-    border-radius: 22px;
+    border-radius: 26px;
     translate: -50% 0;
   }
 
@@ -186,6 +186,8 @@
   }
 
   .x {
+    position: relative;
+    isolation: isolate;
     display: grid;
     place-items: center;
     width: 26px;
@@ -193,16 +195,22 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
     transition:
       background var(--duration-fast) var(--ease-out),
-      color var(--duration-fast) var(--ease-out);
+      color var(--duration-fast) var(--ease-out),
+      transform var(--duration-base) var(--ease-liquid);
   }
 
   .x:hover {
-    background: var(--control-bg-hover);
+    background: var(--control-sheen), var(--control-bg-hover);
     color: var(--text-primary);
+  }
+
+  .x:active {
+    transform: scale(0.92);
   }
 
   .count {
@@ -247,6 +255,8 @@
   }
 
   .bar-btn {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -262,12 +272,14 @@
     transition:
       background var(--duration-fast) var(--ease-out),
       color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out),
       transform var(--duration-fast) var(--ease-out);
   }
 
   .bar-btn:hover:not(:disabled) {
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-primary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .bar-btn:active:not(:disabled) {
@@ -275,12 +287,18 @@
   }
 
   .bar-btn.accent {
-    background: var(--accent-soft);
+    background:
+      radial-gradient(130% 160% at 20% 0%, var(--accent-soft-strong), transparent 62%),
+      var(--glass-sheen), var(--control-bg);
     color: var(--accent);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 6px 16px -12px var(--accent-glow);
   }
 
   .bar-btn.accent:hover:not(:disabled) {
-    background: var(--accent-soft-strong);
+    background:
+      radial-gradient(130% 160% at 20% 0%, var(--accent-soft-strong), transparent 62%),
+      var(--glass-sheen), var(--control-bg-hover);
     color: var(--accent);
   }
 

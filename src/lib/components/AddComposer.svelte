@@ -426,6 +426,7 @@
     border: 1px solid var(--field-border);
     border-radius: var(--radius-control);
     background: var(--field-bg);
+    box-shadow: var(--field-inset);
     transition:
       background var(--duration-fast) var(--ease-out),
       border-color var(--duration-fast) var(--ease-out),
@@ -434,18 +435,25 @@
 
   .url-field:hover {
     border-color: var(--control-border-hover);
+    box-shadow: var(--field-inset);
   }
 
   .url-field:focus-within {
     border-color: var(--focus-ring);
     background: var(--field-bg-focus);
-    box-shadow: 0 0 0 4px var(--focus-soft);
+    box-shadow: var(--field-inset), 0 0 0 4px var(--focus-soft),
+      0 0 24px -10px var(--accent-glow);
+  }
+
+  .url-field:focus-within .url-icon {
+    color: var(--accent);
   }
 
   .url-icon {
     display: grid;
     place-items: center;
     color: var(--text-tertiary);
+    transition: color var(--duration-fast) var(--ease-out);
   }
 
   .url-field input {
@@ -549,8 +557,9 @@
     padding: 0 10px;
     border: 1px solid var(--divider);
     border-radius: 10px;
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .path-chip :global(.icon) {
@@ -572,7 +581,8 @@
     padding: 7px 8px 7px 11px;
     border: 1px solid var(--divider);
     border-radius: 14px;
-    background: var(--control-bg);
+    background: var(--glass-sheen), var(--control-bg);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .clipboard-url {
@@ -656,6 +666,15 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  /* Desktop/tablet: keep the composer on one line and let the URL
+     field absorb the extra width instead of orphaning the Add button
+     on its own row when the sidebar collapses. */
+  @media (min-width: 700px) {
+    .row {
+      flex-wrap: nowrap;
     }
   }
 

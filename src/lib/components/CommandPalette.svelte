@@ -383,8 +383,11 @@
   }
 
   .mode-btn.active {
-    background: var(--accent-soft-strong);
+    background:
+      radial-gradient(120% 150% at 30% 0%, var(--accent-soft-strong), transparent 70%),
+      var(--glass-sheen), var(--control-bg);
     color: var(--accent);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .mode-hint {
@@ -405,6 +408,8 @@
   }
 
   .result {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 11px;
@@ -418,17 +423,22 @@
     text-align: left;
     transition:
       background var(--duration-fast) var(--ease-out),
-      border-color var(--duration-fast) var(--ease-out);
+      border-color var(--duration-fast) var(--ease-out),
+      box-shadow var(--duration-fast) var(--ease-out);
   }
 
   .result:hover,
   .result.selected {
-    background: var(--control-bg-hover);
+    background: var(--control-sheen), var(--control-bg-hover);
   }
 
   .result.selected {
     border-color: var(--glass-border);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    background:
+      radial-gradient(130% 160% at 8% 0%, var(--accent-soft-strong), transparent 60%),
+      var(--glass-sheen), var(--control-bg-hover);
+    box-shadow: inset 0 1px 0 var(--control-highlight),
+      0 10px 24px -18px var(--accent-glow);
   }
 
   .result-icon {
@@ -438,8 +448,9 @@
     width: 34px;
     height: 34px;
     border-radius: 11px;
-    background: var(--control-bg);
+    background: var(--glass-sheen), var(--control-bg);
     color: var(--text-secondary);
+    box-shadow: inset 0 1px 0 var(--control-highlight);
   }
 
   .result-copy {
@@ -480,12 +491,14 @@
     align-items: center;
     gap: 5px;
     padding: 2px 8px;
+    border: 1px solid transparent;
     border-radius: var(--radius-pill);
-    background: var(--control-bg);
+    background: var(--control-sheen), var(--control-bg);
     color: var(--text-secondary);
     font-size: 10px;
     font-weight: 650;
     white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
   .status-pill .dot {
