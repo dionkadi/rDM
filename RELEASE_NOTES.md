@@ -13,6 +13,10 @@ complete when they don't.
 
 ## [1.0.1] - 2026-12-28
 
+### Updated
+
+- Polish UI and fonts.
+
 ## [1.0.0] - 2026-12-27
 
 ### Added
